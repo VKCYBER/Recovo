@@ -1,0 +1,75 @@
+<resources>
+    <string name="app_name">Recovo</string>
+    <string name="tagline_offline">100% On-Device AI Recovery</string>
+
+    <!-- Navigation -->
+    <string name="nav_scanner">Scan</string>
+    <string name="nav_recovered">Files</string>
+    <string name="nav_vault">Vault</string>
+    <string name="nav_engine">AI Engine</string>
+
+    <!-- Scanner Screen -->
+    <string name="hero_title">Recovo Deep Recovery</string>
+    <string name="hero_subtitle">Offline local ML &amp; binary carving for lost files, folders, and media</string>
+    <string name="badge_offline_secure">OFFLINE · LOCAL ML</string>
+    <string name="scan_mode_title">Select Scan Algorithm</string>
+    <string name="mode_quick_title">Quick Scan</string>
+    <string name="mode_quick_desc">Fast index &amp; hidden trash pass</string>
+    <string name="mode_deep_title">Deep Scan</string>
+    <string name="mode_deep_desc">Binary magic-byte &amp; header repair</string>
+    <string name="mode_ultra_title">Ultra Scan</string>
+    <string name="mode_ultra_desc">Stream carving + Local AI scoring</string>
+    <string name="btn_start_scan">Start %1$s</string>
+    <string name="btn_stop_scan">Stop Scan</string>
+    <string name="btn_mount_folder">Mount Folder</string>
+    <string name="btn_import_shield">Protect Media</string>
+    <string name="btn_recovery_lab">Seed Test Files</string>
+    <string name="scan_targets_title">Scan Targets</string>
+    <string name="scan_targets_desc">Mount any device folder via Android Storage Access Framework or scan local partitions</string>
+    <string name="partition_local_cache">App Storage &amp; Residual Cache</string>
+
+    <!-- Recovered Files Screen -->
+    <string name="recovered_title">Recoverable Media &amp; Files</string>
+    <string name="search_files_hint">Search filename, signature, or path…</string>
+    <string name="empty_recovered_title">No Recoverable Files Indexed</string>
+    <string name="empty_recovered_body">Mount a folder or run Ultra Scan to carve deleted streams and analyze residual media with on-device ML.</string>
+    <string name="btn_restore_selected">Restore (%1$d)</string>
+    <string name="btn_export_selected">Export to Folder</string>
+    <string name="btn_select_all">Select All</string>
+    <string name="btn_clear_selection">Clear</string>
+
+    <!-- Forensic Sheet -->
+    <string name="sheet_ai_analysis">On-Device ML Analysis</string>
+    <string name="sheet_hex_header">Binary Header Inspector (First 64 Bytes)</string>
+    <string name="sheet_restore_vault">Restore to Vault</string>
+    <string name="sheet_export_saf">Export to Folder</string>
+    <string name="sheet_open_share">Share / Open</string>
+
+    <!-- Vault Screen -->
+    <string name="vault_title">Offline Recovery Vault</string>
+    <string name="vault_subtitle">Restored files stored privately on this device</string>
+    <string name="vault_empty_title">Your Vault is Empty</string>
+    <string name="vault_empty_body">Restored photos, videos, documents, and folders appear here for instant offline access and export.</string>
+    <string name="scan_history_title">Scan Session History</string>
+
+    <!-- AI Engine Screen -->
+    <string name="engine_title">Local AI &amp; Diagnostics</string>
+    <string name="engine_model_name">RecovoNet-Lite v1.0</string>
+    <string name="engine_model_arch">12-Feature Dense MLP (12 → 16 → 3) · Zero Cloud</string>
+    <string name="storage_telemetry_title">Device Storage Telemetry</string>
+    <string name="signatures_title">Supported Binary Signatures</string>
+    <string name="settings_title">Scan &amp; Recovery Settings</string>
+    <string name="setting_carve_streams">Carve embedded media streams in Ultra Scan</string>
+    <string name="setting_repair_ext">Auto-repair stripped or corrupted extensions</string>
+    <string name="setting_dedupe">Flag duplicate files via SHA-256 &amp; perceptual hash</string>
+    <string name="setting_dark_theme">Forensic Dark Theme</string>
+
+    <!-- Accessibility -->
+    <string name="cd_hero_banner">Recovo forensic disk scanner illustration</string>
+    <string name="cd_vault_shield">Offline encrypted vault illustration</string>
+    <string name="cd_file_preview">Recovered file thumbnail preview</string>
+    <string name="cd_remove_folder">Remove mounted folder</string>
+    <string name="cd_share_file">Share restored file</string>
+    <string name="cd_delete_vault_item">Remove item from vault</string>
+    <string name="cd_clear_search">Clear search query</string>
+</resources>

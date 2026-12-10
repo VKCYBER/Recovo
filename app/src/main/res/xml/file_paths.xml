@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <external-files-path name="recovo_restored" path="Recovo_Restored/" />
+    <files-path name="recovo_internal" path="recovo_vault/" />
+    <cache-path name="recovo_carved" path="recovo_carved/" />
+</paths>
