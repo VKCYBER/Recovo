@@ -1,0 +1,148 @@
+name: Release APK Build
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: "Publish a GitHub Release with the built APK"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+      release_tag:
+        description: "Optional tag name when publishing a manual release (e.g. v1.1.0)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-release-apk:
+    name: Build & Release Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Extract app version
+        id: app_version
+        run: |
+          VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
+          VERSION_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')
+          echo "version_name=${VERSION_NAME:-1.1.0}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE:-2}" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare release signing keystore
+        id: signing
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          KEYSTORE_FILE="${{ github.workspace }}/my-upload-key.jks"
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "Using repository release signing secrets."
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+            echo "keystore_path=$KEYSTORE_FILE" >> "$GITHUB_OUTPUT"
+            echo "using_ephemeral=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::RELEASE_KEYSTORE_BASE64 / STORE_PASSWORD / KEY_PASSWORD secrets are not configured. Generating an ephemeral CI keystore for this build."
+            EPHEMERAL_PASS="recovo-ci-ephemeral-key"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_FILE" \
+              -storetype PKCS12 \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 365 \
+              -alias upload \
+              -storepass "$EPHEMERAL_PASS" \
+              -keypass "$EPHEMERAL_PASS" \
+              -dname "CN=Recovo CI, OU=Engineering, O=Recovo, L=Unknown, S=Unknown, C=US"
+            echo "keystore_path=$KEYSTORE_FILE" >> "$GITHUB_OUTPUT"
+            echo "using_ephemeral=true" >> "$GITHUB_OUTPUT"
+            echo "STORE_PASSWORD=$EPHEMERAL_PASS" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$EPHEMERAL_PASS" >> "$GITHUB_ENV"
+          fi
+
+      - name: Ensure Gradle wrapper is executable
+        run: |
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+          fi
+
+      - name: Build Release APK
+        env:
+          KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || env.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || env.KEY_PASSWORD }}
+        run: |
+          if [ -f "./gradlew" ]; then
+            ./gradlew :app:assembleRelease --no-daemon --stacktrace
+          else
+            gradle :app:assembleRelease --no-daemon --stacktrace
+          fi
+
+      - name: Package versioned APK and SHA-256 checksum
+        id: package
+        run: |
+          VERSION_NAME="${{ steps.app_version.outputs.version_name }}"
+          APK_SOURCE=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          if [ -z "$APK_SOURCE" ]; then
+            echo "No release APK found!"
+            exit 1
+          fi
+          mkdir -p dist
+          OUT_APK="dist/Recovo-v${VERSION_NAME}-release.apk"
+          cp "$APK_SOURCE" "$OUT_APK"
+          (cd dist && sha256sum "Recovo-v${VERSION_NAME}-release.apk" > SHA256SUMS.txt)
+          echo "apk_path=$OUT_APK" >> "$GITHUB_OUTPUT"
+          echo "apk_name=Recovo-v${VERSION_NAME}-release.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Release APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Recovo-v${{ steps.app_version.outputs.version_name }}-release-apk
+          path: |
+            dist/Recovo-v${{ steps.app_version.outputs.version_name }}-release.apk
+            dist/SHA256SUMS.txt
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.create_release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag || format('v{0}', steps.app_version.outputs.version_name) }}
+          name: Recovo v${{ steps.app_version.outputs.version_name }}
+          generate_release_notes: true
+          files: |
+            dist/Recovo-v${{ steps.app_version.outputs.version_name }}-release.apk
+            dist/SHA256SUMS.txt
+          body: |
+            ## Recovo v${{ steps.app_version.outputs.version_name }} (Build ${{ steps.app_version.outputs.version_code }})
+
+            On-device, 100% offline Android file and media recovery powered by **RecovoNet-Lite v1.0** local ML and Ultra Scan binary carving.
+
+            ### Artifacts
+            - `Recovo-v${{ steps.app_version.outputs.version_name }}-release.apk`
+            - `SHA256SUMS.txt` (integrity verification checksum)
+
+      - name: Clean up keystore file
+        if: always()
+        run: rm -f "${{ github.workspace }}/my-upload-key.jks"
