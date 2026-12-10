@@ -7,18 +7,26 @@ on:
   workflow_dispatch:
     inputs:
       create_release:
-        description: "Publish a GitHub Release with the built APK"
+        description: "Publish a GitHub Release with the built APK (does not use Actions artifact quota)"
+        required: false
+        default: "true"
+        type: choice
+        options:
+          - "true"
+          - "false"
+      release_tag:
+        description: "Optional tag name when publishing a manual release (defaults to v<versionName>)"
+        required: false
+        default: ""
+        type: string
+      upload_artifact:
+        description: "Also upload as a workflow artifact (uses GitHub Actions storage quota)"
         required: false
         default: "false"
         type: choice
         options:
           - "false"
           - "true"
-      release_tag:
-        description: "Optional tag name when publishing a manual release (e.g. v1.1.0)"
-        required: false
-        default: ""
-        type: string
 
 permissions:
   contents: write
@@ -40,6 +48,8 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: true
 
       - name: Extract app version
         id: app_version
@@ -61,7 +71,6 @@ jobs:
             echo "Using repository release signing secrets."
             echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
             echo "keystore_path=$KEYSTORE_FILE" >> "$GITHUB_OUTPUT"
-            echo "using_ephemeral=false" >> "$GITHUB_OUTPUT"
           else
             echo "::warning::RELEASE_KEYSTORE_BASE64 / STORE_PASSWORD / KEY_PASSWORD secrets are not configured. Generating an ephemeral CI keystore for this build."
             EPHEMERAL_PASS="recovo-ci-ephemeral-key"
@@ -76,7 +85,6 @@ jobs:
               -keypass "$EPHEMERAL_PASS" \
               -dname "CN=Recovo CI, OU=Engineering, O=Recovo, L=Unknown, S=Unknown, C=US"
             echo "keystore_path=$KEYSTORE_FILE" >> "$GITHUB_OUTPUT"
-            echo "using_ephemeral=true" >> "$GITHUB_OUTPUT"
             echo "STORE_PASSWORD=$EPHEMERAL_PASS" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$EPHEMERAL_PASS" >> "$GITHUB_ENV"
           fi
@@ -115,22 +123,14 @@ jobs:
           echo "apk_path=$OUT_APK" >> "$GITHUB_OUTPUT"
           echo "apk_name=Recovo-v${VERSION_NAME}-release.apk" >> "$GITHUB_OUTPUT"
 
-      - name: Upload Release APK workflow artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: Recovo-v${{ steps.app_version.outputs.version_name }}-release-apk
-          path: |
-            dist/Recovo-v${{ steps.app_version.outputs.version_name }}-release.apk
-            dist/SHA256SUMS.txt
-          retention-days: 30
-
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.create_release == 'true'
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.create_release != 'false'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag || format('v{0}', steps.app_version.outputs.version_name) }}
           name: Recovo v${{ steps.app_version.outputs.version_name }}
           generate_release_notes: true
+          make_latest: true
           files: |
             dist/Recovo-v${{ steps.app_version.outputs.version_name }}-release.apk
             dist/SHA256SUMS.txt
@@ -139,9 +139,20 @@ jobs:
 
             On-device, 100% offline Android file and media recovery powered by **RecovoNet-Lite v1.0** local ML and Ultra Scan binary carving.
 
-            ### Artifacts
+            ### Downloads
             - `Recovo-v${{ steps.app_version.outputs.version_name }}-release.apk`
-            - `SHA256SUMS.txt` (integrity verification checksum)
+            - `SHA256SUMS.txt` (SHA-256 verification checksum)
+
+      - name: Optional workflow artifact upload
+        if: inputs.upload_artifact == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: Recovo-v${{ steps.app_version.outputs.version_name }}-release-apk
+          path: |
+            dist/Recovo-v${{ steps.app_version.outputs.version_name }}-release.apk
+            dist/SHA256SUMS.txt
+          retention-days: 1
 
       - name: Clean up keystore file
         if: always()

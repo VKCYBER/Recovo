@@ -101,9 +101,9 @@ Add the following secrets in **GitHub Repository → Settings → Secrets and va
   git tag v1.1.0
   git push origin v1.1.0
   ```
-- **Manual trigger:** Open the **Actions** tab → **Release APK Build** → **Run workflow** (optionally toggle **Publish a GitHub Release**).
+- **Manual trigger:** Open the **Actions** tab → **Release APK Build** → **Run workflow** (publishes directly to **GitHub Releases** by default, bypassing GitHub Actions artifact storage quota).
 
-Each run uploads `Recovo-v<version>-release.apk` and `SHA256SUMS.txt` as workflow artifacts and attaches them to the GitHub Release when triggered by a version tag.
+Each run attaches `Recovo-v<version>-release.apk` and `SHA256SUMS.txt` directly to the **Releases** page of your repository. Workflow artifact upload is optional (`upload_artifact: false` by default) so builds never fail if your account's Actions artifact storage quota is full.
 
 ---
 
