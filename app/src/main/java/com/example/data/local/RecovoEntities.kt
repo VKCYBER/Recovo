@@ -23,8 +23,8 @@ enum class ScanMode(
     ),
     ULTRA(
         displayName = "Ultra Scan",
-        badge = "MAX AI",
-        description = "Sliding-window embedded media carving + on-device RecovoNet-Lite ML classification",
+        badge = "MAX DEEP",
+        description = "Sliding-window embedded media carving & full structural verification",
         depthLevel = 3
     )
 }
@@ -55,7 +55,7 @@ data class ScanSessionEntity(
     val bytesScanned: Long,
     val recoverableFound: Int,
     val carvedStreamsFound: Int,
-    val avgAiConfidence: Int
+    val avgIntegrityScore: Int
 )
 
 @Entity(tableName = "recovered_files")
@@ -75,9 +75,9 @@ data class RecoveredFileEntity(
     val sizeBytes: Long,
     val lastModified: Long,
     val recoveryOrigin: String,
-    val aiConfidence: Int,
+    val integrityScore: Int,
     val integrityTier: String,
-    val aiDiagnosis: String,
+    val forensicSummary: String,
     val shannonEntropy: Float,
     val headerScore: Float,
     val trailerValid: Boolean,
@@ -88,6 +88,8 @@ data class RecoveredFileEntity(
     val hexPreview: String,
     val widthPx: Int = 0,
     val heightPx: Int = 0,
+    val isSystemTrash: Boolean = false,
+    val trashExpiresAt: Long? = null,
     val isRestored: Boolean = false,
     val restoredFilePath: String? = null,
     val restoredAt: Long? = null

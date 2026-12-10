@@ -11,7 +11,7 @@ import androidx.room.RoomDatabase
         RecoveredFileEntity::class,
         MountedFolderEntity::class
     ],
-    version = 1,
+    version = 3,
     exportSchema = false
 )
 abstract class RecovoDatabase : RoomDatabase() {

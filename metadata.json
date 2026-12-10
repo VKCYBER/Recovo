@@ -1,6 +1,6 @@
 {
   "name": "Recovo",
-  "description": "On-device offline file and media recovery powered by local machine learning models, deep binary signature analysis, and Ultra Scan carving.",
+  "description": "On-device offline file and media recovery powered by deep binary signature analysis and Ultra Scan stream carving.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

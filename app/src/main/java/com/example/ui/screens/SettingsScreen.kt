@@ -2,9 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,7 +17,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Memory
-import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Card
@@ -36,26 +33,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.RecovoSettings
 import com.example.data.repository.StorageTelemetry
 import com.example.engine.FileSignatureRegistry
-import com.example.engine.RecovoLocalMlEngine
 import com.example.ui.components.StatusPill
 import com.example.ui.components.formatByteSize
-import com.example.ui.theme.RecovoMonoMedium
 import com.example.ui.theme.RecovoMonoSmall
 import com.example.ui.theme.RecovoThemeExtras
 
 @Composable
-fun AiEngineScreen(
+fun SettingsScreen(
     settings: RecovoSettings,
     telemetry: StorageTelemetry,
     onToggleCarve: (Boolean) -> Unit,
     onToggleRepairExt: (Boolean) -> Unit,
     onToggleDedupe: (Boolean) -> Unit,
+    onToggleShadowBin: (Boolean) -> Unit,
     onToggleDarkTheme: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -68,78 +63,13 @@ fun AiEngineScreen(
     ) {
         item {
             Text(
-                text = stringResource(R.string.engine_title),
+                text = stringResource(R.string.settings_screen_title),
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
         }
 
-        // 1. Local ML Neural Model Card
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                border = BorderStroke(1.dp, ext.subtleBorder)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(ext.intactContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Psychology,
-                                contentDescription = null,
-                                tint = ext.intactGreen,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = RecovoLocalMlEngine.MODEL_NAME,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = stringResource(R.string.engine_model_arch),
-                                style = RecovoMonoSmall,
-                                color = ext.ultraCyan
-                            )
-                        }
-                        StatusPill(
-                            text = "ON-DEVICE",
-                            textColor = ext.intactGreen,
-                            bgColor = ext.intactContainer
-                        )
-                    }
-
-                    Text(
-                        text = "Extracts a 12-dimensional structural feature vector (Shannon entropy, magic header verification, EOF trailer validation, null-sector ratio, BitmapFactory structural decode, container alignment) and runs a quantized 2-layer dense neural network directly on CPU with zero cloud network calls.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        SpecTile("INPUTS", "${RecovoLocalMlEngine.FEATURE_COUNT} Features", Modifier.weight(1f))
-                        SpecTile("HIDDEN", "${RecovoLocalMlEngine.HIDDEN_UNITS} ReLU", Modifier.weight(1f))
-                        SpecTile("NETWORK", "0 Bytes", Modifier.weight(1f))
-                    }
-                }
-            }
-        }
-
-        // 2. Real Device Storage Telemetry (StatFs)
+        // 1. Real Device Storage Telemetry (StatFs)
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -200,7 +130,7 @@ fun AiEngineScreen(
             }
         }
 
-        // 3. Scan & Engine Preferences (DataStore)
+        // 2. Scan & Recovery Preferences (DataStore)
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -248,6 +178,13 @@ fun AiEngineScreen(
                     )
                     HorizontalDivider(color = ext.subtleBorder)
                     SettingToggleRow(
+                        title = stringResource(R.string.setting_shadow_bin),
+                        checked = settings.shadowBinEnabled,
+                        testTag = "toggle_shadow_bin",
+                        onCheckedChange = onToggleShadowBin
+                    )
+                    HorizontalDivider(color = ext.subtleBorder)
+                    SettingToggleRow(
                         title = stringResource(R.string.setting_dark_theme),
                         checked = settings.darkThemeEnabled,
                         testTag = "toggle_dark_theme",
@@ -257,7 +194,7 @@ fun AiEngineScreen(
             }
         }
 
-        // 4. Supported Binary Magic Signatures Table
+        // 3. Supported Binary Magic Signatures Table
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -315,28 +252,6 @@ fun AiEngineScreen(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SpecTile(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .padding(vertical = 8.dp, horizontal = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(
-            text = value,
-            style = RecovoMonoMedium.copy(fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }
 

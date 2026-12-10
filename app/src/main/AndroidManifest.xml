@@ -2,9 +2,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Strictly offline & Play-Policy compliant:
-         Zero broad storage permissions (uses Android SAF OpenDocumentTree & Photo Picker).
-         Zero INTERNET permission for guaranteed air-gapped on-device privacy. -->
+    <!-- Strictly offline (zero INTERNET permission).
+         Supports Android 11+ All Files Access (optional, user-granted in System Settings)
+         for non-root .thumbnails / .thumbdata / hidden cache scanning, alongside zero-permission
+         SAF OpenDocumentTree and Android Photo Picker. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
 
     <application
         android:allowBackup="false"

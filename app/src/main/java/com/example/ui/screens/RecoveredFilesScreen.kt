@@ -97,7 +97,7 @@ fun RecoveredFilesScreen(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "${files.size} recoverable artifact(s) · Scored locally by RecovoNet-Lite",
+                        text = "${files.size} recoverable artifact(s) · Verified via binary signature & header scan",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

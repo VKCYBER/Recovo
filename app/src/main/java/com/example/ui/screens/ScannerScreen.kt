@@ -23,10 +23,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Radar
@@ -63,8 +66,11 @@ import com.example.R
 import com.example.data.local.MountedFolderEntity
 import com.example.data.local.ScanMode
 import com.example.engine.LiveScanProgress
+import com.example.engine.MediaStoreTrashScanner
+import com.example.engine.ShadowBinStatus
 import com.example.ui.components.SectorScanVisualizer
 import com.example.ui.components.StatusPill
+import com.example.ui.components.formatByteSize
 import com.example.ui.theme.RecovoThemeExtras
 
 @Composable
@@ -73,9 +79,13 @@ fun ScannerScreen(
     progress: LiveScanProgress,
     mountedFolders: List<MountedFolderEntity>,
     totalIndexedCount: Int,
+    hasAllFilesAccess: Boolean,
+    shadowBinStatus: ShadowBinStatus,
     onSelectMode: (ScanMode) -> Unit,
     onStartScan: () -> Unit,
     onStopScan: () -> Unit,
+    onRequestAllFilesAccess: () -> Unit,
+    onSnapshotShadowBin: () -> Unit,
     onMountFolderClick: () -> Unit,
     onUnmountFolder: (String) -> Unit,
     onProtectMediaClick: () -> Unit,
@@ -228,7 +238,17 @@ fun ScannerScreen(
             }
         }
 
-        // 5. Mounted Folders & Scoped Targets (Zero-Permission Android SAF)
+        // 5. Non-Root Deep Recovery Engines (All Files Access + Shadow Recycle Bin + System Trash)
+        item {
+            NonRootEnginesCard(
+                hasAllFilesAccess = hasAllFilesAccess,
+                shadowBinStatus = shadowBinStatus,
+                onRequestAllFilesAccess = onRequestAllFilesAccess,
+                onSnapshotShadowBin = onSnapshotShadowBin
+            )
+        }
+
+        // 6. Mounted Folders & Scoped Targets (Zero-Permission Android SAF)
         item {
             Column(
                 modifier = Modifier
@@ -581,3 +601,179 @@ private fun ScanModeOptionCard(
         }
     }
 }
+
+@Composable
+private fun NonRootEnginesCard(
+    hasAllFilesAccess: Boolean,
+    shadowBinStatus: ShadowBinStatus,
+    onRequestAllFilesAccess: () -> Unit,
+    onSnapshotShadowBin: () -> Unit
+) {
+    val ext = RecovoThemeExtras.colors
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .border(1.dp, ext.subtleBorder, RoundedCornerShape(20.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = "Non-Root Recovery Engines",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+
+        // Trick A: Broad Storage Access for .thumbnails & .thumbdata carving
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Filled.AdminPanelSettings,
+                contentDescription = null,
+                tint = if (hasAllFilesAccess) ext.intactGreen else ext.repairAmber,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Deep Cache & .thumbdata Access",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = if (hasAllFilesAccess) {
+                        "All Files Access active · Scanning .thumbnails & caches"
+                    } else {
+                        "Grant All Files Access to scan hidden caches & .thumbdata blobs"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            StatusPill(
+                text = if (hasAllFilesAccess) "GRANTED" else "LIMITED",
+                textColor = if (hasAllFilesAccess) ext.intactGreen else ext.repairAmber,
+                bgColor = if (hasAllFilesAccess) ext.intactContainer else ext.repairAmberContainer
+            )
+        }
+
+        if (!hasAllFilesAccess) {
+            FilledTonalButton(
+                onClick = onRequestAllFilesAccess,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("grant_all_files_button"),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AdminPanelSettings,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(text = stringResource(R.string.btn_grant_all_files))
+            }
+        }
+
+        // Trick B: Background FileObserver Shadow Recycle Bin
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Backup,
+                contentDescription = null,
+                tint = ext.ultraCyan,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Shadow Recycle Bin (FileObserver)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "${shadowBinStatus.watchedFolderCount} folder(s) watched · ${shadowBinStatus.shadowItemCount} backup(s) (${formatByteSize(shadowBinStatus.shadowTotalBytes)})",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            StatusPill(
+                text = if (shadowBinStatus.isActive) "LIVE" else "PAUSED",
+                textColor = if (shadowBinStatus.isActive) ext.ultraCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                bgColor = if (shadowBinStatus.isActive) ext.ultraCyanContainer else MaterialTheme.colorScheme.surfaceContainer
+            )
+        }
+
+        OutlinedButton(
+            onClick = onSnapshotShadowBin,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("snapshot_shadow_bin_button"),
+            shape = RoundedCornerShape(12.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Backup,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(text = "${stringResource(R.string.btn_snapshot_now)} (DCIM · Downloads · Pictures)")
+        }
+
+        // Trick C: Android 11+ MediaStore System Trash
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Filled.DeleteSweep,
+                contentDescription = null,
+                tint = ext.intactGreen,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Android 11+ MediaStore Trash",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = if (MediaStoreTrashScanner.isSupported()) {
+                        "Queries native system trash with one-tap MediaStore restore"
+                    } else {
+                        "Requires Android 11+ (API 30) · Using SAF & Shadow Bin"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            StatusPill(
+                text = if (MediaStoreTrashScanner.isSupported()) "API 30+" else "LEGACY",
+                textColor = ext.intactGreen,
+                bgColor = ext.intactContainer
+            )
+        }
+    }
+}
+

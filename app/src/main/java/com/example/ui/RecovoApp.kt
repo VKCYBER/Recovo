@@ -1,8 +1,13 @@
 package com.example.ui
 
+import android.app.Activity
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
@@ -17,12 +22,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FolderCopy
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Radar
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.FolderCopy
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Radar
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -47,13 +52,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.local.RecoveredFileEntity
 import com.example.ui.components.FileForensicSheet
-import com.example.ui.screens.AiEngineScreen
 import com.example.ui.screens.RecoveredFilesScreen
 import com.example.ui.screens.ScannerScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.VaultScreen
 import com.example.ui.theme.RecovoTheme
 import com.example.ui.viewmodel.RecovoTab
@@ -71,7 +78,7 @@ private val recovoNavItems = listOf(
     NavItemSpec(RecovoTab.SCANNER, R.string.nav_scanner, Icons.Filled.Radar, Icons.Outlined.Radar),
     NavItemSpec(RecovoTab.RECOVERED, R.string.nav_recovered, Icons.Filled.FolderCopy, Icons.Outlined.FolderCopy),
     NavItemSpec(RecovoTab.VAULT, R.string.nav_vault, Icons.Filled.Lock, Icons.Outlined.Lock),
-    NavItemSpec(RecovoTab.ENGINE, R.string.nav_engine, Icons.Filled.Psychology, Icons.Outlined.Psychology)
+    NavItemSpec(RecovoTab.SETTINGS, R.string.nav_settings, Icons.Filled.Tune, Icons.Outlined.Tune)
 )
 
 @Composable
@@ -90,6 +97,8 @@ fun RecovoApp(viewModel: RecovoViewModel) {
     val selectedIds by viewModel.selectedFileIds.collectAsStateWithLifecycle()
     val inspectedFile by viewModel.inspectedFile.collectAsStateWithLifecycle()
     val telemetry by viewModel.storageTelemetry.collectAsStateWithLifecycle()
+    val hasAllFilesAccess by viewModel.hasAllFilesAccess.collectAsStateWithLifecycle()
+    val shadowBinStatus by viewModel.shadowBinStatus.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -99,12 +108,17 @@ fun RecovoApp(viewModel: RecovoViewModel) {
         }
     }
 
+    // Refresh All Files Access & FileObserver state whenever returning from Android System Settings
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshPermissionsAndObserver()
+    }
+
     // Handle system Back on secondary tabs to return smoothly to Scanner home
     BackHandler(enabled = selectedTab != RecovoTab.SCANNER) {
         viewModel.selectTab(RecovoTab.SCANNER)
     }
 
-    // 1. Zero-permission SAF folder mount launcher
+    // 1. SAF folder mount launcher
     val mountFolderLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { treeUri ->
@@ -119,7 +133,7 @@ fun RecovoApp(viewModel: RecovoViewModel) {
         }
     }
 
-    // 2. Zero-permission SAF destination export launcher
+    // 2. SAF destination export launcher
     val exportFolderLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { destUri ->
@@ -134,6 +148,27 @@ fun RecovoApp(viewModel: RecovoViewModel) {
     ) { uris ->
         if (uris.isNotEmpty()) {
             viewModel.protectSelectedMedia(uris)
+        }
+    }
+
+    // 4. Android 11+ MediaStore.createTrashRequest native un-trash launcher
+    val trashRestoreLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.onSystemTrashRestoreResult(result.resultCode == Activity.RESULT_OK)
+    }
+
+    fun openAllFilesAccessSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val appIntent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                data = Uri.parse("package:${context.packageName}")
+            }
+            val started = runCatching { context.startActivity(appIntent) }.isSuccess
+            if (!started) {
+                runCatching {
+                    context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                }
+            }
         }
     }
 
@@ -237,9 +272,13 @@ fun RecovoApp(viewModel: RecovoViewModel) {
                                 progress = liveProgress,
                                 mountedFolders = mountedFolders,
                                 totalIndexedCount = allRecovered.size,
+                                hasAllFilesAccess = hasAllFilesAccess,
+                                shadowBinStatus = shadowBinStatus,
                                 onSelectMode = viewModel::selectScanMode,
                                 onStartScan = viewModel::startScan,
                                 onStopScan = viewModel::stopScan,
+                                onRequestAllFilesAccess = ::openAllFilesAccessSettings,
+                                onSnapshotShadowBin = viewModel::snapshotShadowBinNow,
                                 onMountFolderClick = { mountFolderLauncher.launch(null) },
                                 onUnmountFolder = viewModel::unmountFolder,
                                 onProtectMediaClick = {
@@ -264,7 +303,20 @@ fun RecovoApp(viewModel: RecovoViewModel) {
                                 onSelectAll = viewModel::selectAllFiltered,
                                 onClearSelection = viewModel::clearSelection,
                                 onInspectFile = viewModel::inspectFile,
-                                onRestoreSelected = viewModel::restoreSelectedFiles,
+                                onRestoreSelected = {
+                                    val targets = allRecovered.filter { it.id in selectedIds }
+                                    val systemTrashOnly = targets.isNotEmpty() && targets.all { it.isSystemTrash }
+                                    if (systemTrashOnly) {
+                                        val pending = viewModel.prepareSystemTrashRestore(targets)
+                                        if (pending != null) {
+                                            trashRestoreLauncher.launch(
+                                                IntentSenderRequest.Builder(pending.intentSender).build()
+                                            )
+                                        }
+                                    } else {
+                                        viewModel.restoreSelectedFiles()
+                                    }
+                                },
                                 onExportSelected = {
                                     val targets = allRecovered.filter { it.id in selectedIds }
                                     if (targets.isNotEmpty()) {
@@ -286,12 +338,13 @@ fun RecovoApp(viewModel: RecovoViewModel) {
                                 modifier = contentModifier
                             )
 
-                            RecovoTab.ENGINE -> AiEngineScreen(
+                            RecovoTab.SETTINGS -> SettingsScreen(
                                 settings = settings,
                                 telemetry = telemetry,
                                 onToggleCarve = viewModel::setCarveEmbeddedStreams,
                                 onToggleRepairExt = viewModel::setAutoRepairExtensions,
                                 onToggleDedupe = viewModel::setFlagDuplicates,
+                                onToggleShadowBin = viewModel::setShadowBinEnabled,
                                 onToggleDarkTheme = viewModel::setDarkThemeEnabled,
                                 modifier = contentModifier
                             )
@@ -311,6 +364,16 @@ fun RecovoApp(viewModel: RecovoViewModel) {
                         viewModel.queueExport(listOf(activeFile))
                         exportFolderLauncher.launch(null)
                     },
+                    onRestoreSystemTrash = if (activeFile.isSystemTrash) {
+                        {
+                            val pending = viewModel.prepareSystemTrashRestore(listOf(activeFile))
+                            if (pending != null) {
+                                trashRestoreLauncher.launch(
+                                    IntentSenderRequest.Builder(pending.intentSender).build()
+                                )
+                            }
+                        }
+                    } else null,
                     onShareRestored = if (activeFile.isRestored && activeFile.restoredFilePath != null) {
                         { shareRestoredFile(activeFile) }
                     } else null

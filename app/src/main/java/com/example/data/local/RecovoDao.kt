@@ -17,7 +17,7 @@ interface RecovoDao {
     suspend fun insertScanSession(session: ScanSessionEntity): Long
 
     // --- Recovered Files ---
-    @Query("SELECT * FROM recovered_files ORDER BY aiConfidence DESC, lastModified DESC")
+    @Query("SELECT * FROM recovered_files ORDER BY integrityScore DESC, lastModified DESC")
     fun observeAllRecoveredFiles(): Flow<List<RecoveredFileEntity>>
 
     @Query("SELECT * FROM recovered_files WHERE isRestored = 1 ORDER BY restoredAt DESC")

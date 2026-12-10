@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.app.PendingIntent
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -17,6 +18,8 @@ import com.example.data.repository.RecovoRepository
 import com.example.data.repository.StorageTelemetry
 import com.example.engine.DeepScanEngine
 import com.example.engine.LiveScanProgress
+import com.example.engine.ShadowBinStatus
+import com.example.engine.ShadowRecycleBinManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -34,14 +37,16 @@ enum class RecovoTab(val route: String) {
     SCANNER("scanner"),
     RECOVERED("recovered"),
     VAULT("vault"),
-    ENGINE("engine")
+    SETTINGS("settings")
 }
 
 enum class IntegrityFilter(val label: String) {
     ALL("All"),
+    SYSTEM_TRASH("System Trash"),
+    SHADOW_BIN("Shadow Bin"),
+    CARVED("Carved"),
     INTACT("Intact 80%+"),
     REPAIRABLE("Repairable"),
-    CARVED("Carved"),
     DUPLICATES("Duplicates")
 }
 
@@ -56,12 +61,14 @@ class RecovoViewModel(application: Application) : AndroidViewModel(application) 
 
     private val database = RecovoDatabase.getInstance(application)
     private val preferences = RecovoPreferences(application)
-    private val scanEngine = DeepScanEngine(application)
+    private val shadowRecycleBin = ShadowRecycleBinManager(application)
+    private val scanEngine = DeepScanEngine(application, shadowRecycleBin)
     private val repository = RecovoRepository(
         context = application,
         dao = database.recovoDao(),
         preferences = preferences,
-        scanEngine = scanEngine
+        scanEngine = scanEngine,
+        shadowRecycleBin = shadowRecycleBin
     )
 
     private val _selectedTab = MutableStateFlow(RecovoTab.SCANNER)
@@ -83,10 +90,15 @@ class RecovoViewModel(application: Application) : AndroidViewModel(application) 
     val inspectedFile: StateFlow<RecoveredFileEntity?> = _inspectedFile.asStateFlow()
 
     private val _pendingExportItems = MutableStateFlow<List<RecoveredFileEntity>>(emptyList())
-    val pendingExportItems: StateFlow<List<RecoveredFileEntity>> = _pendingExportItems.asStateFlow()
+    private val _pendingTrashRestoreItems = MutableStateFlow<List<RecoveredFileEntity>>(emptyList())
 
     private val _storageTelemetry = MutableStateFlow(repository.readStorageTelemetry())
     val storageTelemetry: StateFlow<StorageTelemetry> = _storageTelemetry.asStateFlow()
+
+    private val _hasAllFilesAccess = MutableStateFlow(repository.hasAllFilesAccess())
+    val hasAllFilesAccess: StateFlow<Boolean> = _hasAllFilesAccess.asStateFlow()
+
+    val shadowBinStatus: StateFlow<ShadowBinStatus> = repository.shadowBinStatus
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val snackbarEvents = _snackbarEvents.asSharedFlow()
@@ -137,6 +149,8 @@ class RecovoViewModel(application: Application) : AndroidViewModel(application) 
 
             val matchesIntegrity = when (filter.integrityFilter) {
                 IntegrityFilter.ALL -> true
+                IntegrityFilter.SYSTEM_TRASH -> item.isSystemTrash
+                IntegrityFilter.SHADOW_BIN -> item.recoveryOrigin.startsWith("Shadow")
                 IntegrityFilter.INTACT -> item.integrityTier == IntegrityTier.INTACT.name
                 IntegrityFilter.REPAIRABLE -> item.integrityTier == IntegrityTier.REPAIRABLE.name
                 IntegrityFilter.CARVED -> item.isCarvedStream
@@ -152,9 +166,75 @@ class RecovoViewModel(application: Application) : AndroidViewModel(application) 
 
     private var scanJob: Job? = null
 
+    init {
+        viewModelScope.launch {
+            repository.settings.collect { current ->
+                if (current.shadowBinEnabled) {
+                    repository.startShadowMonitoring()
+                } else {
+                    repository.stopShadowMonitoring()
+                }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        repository.stopShadowMonitoring()
+    }
+
+    fun refreshPermissionsAndObserver() {
+        val granted = repository.hasAllFilesAccess()
+        val previouslyGranted = _hasAllFilesAccess.value
+        _hasAllFilesAccess.value = granted
+        if (settings.value.shadowBinEnabled) {
+            repository.startShadowMonitoring()
+        }
+        if (granted && !previouslyGranted) {
+            _snackbarEvents.tryEmit("All Files Access granted · Deep cache, .thumbdata & Shadow Bin unlocked")
+        }
+    }
+
+    fun snapshotShadowBinNow() {
+        viewModelScope.launch {
+            val captured = repository.snapshotShadowBinNow()
+            val msg = if (captured > 0) {
+                "Saved $captured new shadow backup(s) into Shadow Recycle Bin"
+            } else {
+                "Shadow Recycle Bin is up to date"
+            }
+            _snackbarEvents.tryEmit(msg)
+        }
+    }
+
+    fun prepareSystemTrashRestore(items: List<RecoveredFileEntity>): PendingIntent? {
+        val trashItems = items.filter { it.isSystemTrash }
+        if (trashItems.isEmpty()) return null
+        val intent = repository.buildSystemTrashRestoreIntent(trashItems)
+        if (intent != null) {
+            _pendingTrashRestoreItems.value = trashItems
+        } else {
+            _snackbarEvents.tryEmit("System un-trash requires Android 11+ MediaStore permission")
+        }
+        return intent
+    }
+
+    fun onSystemTrashRestoreResult(succeeded: Boolean) {
+        val items = _pendingTrashRestoreItems.value
+        _pendingTrashRestoreItems.value = emptyList()
+        if (succeeded && items.isNotEmpty()) {
+            viewModelScope.launch {
+                repository.markSystemTrashItemsRestored(items)
+                _inspectedFile.value = null
+                _selectedFileIds.value = emptySet()
+                _snackbarEvents.tryEmit("Restored ${items.size} file(s) from Android System Trash!")
+            }
+        }
+    }
+
     fun selectTab(tab: RecovoTab) {
         _selectedTab.value = tab
-        if (tab == RecovoTab.ENGINE || tab == RecovoTab.VAULT) {
+        if (tab == RecovoTab.SETTINGS || tab == RecovoTab.VAULT) {
             refreshStorageTelemetry()
         }
     }
@@ -180,7 +260,7 @@ class RecovoViewModel(application: Application) : AndroidViewModel(application) 
                     "${mode.displayName} complete · Found ${session.recoverableFound} items" +
                         if (session.carvedStreamsFound > 0) " (${session.carvedStreamsFound} carved)" else ""
                 } else {
-                    "${mode.displayName} complete · Mount a folder or tap Seed Test Files to inspect artifacts"
+                    "${mode.displayName} complete · Grant All Files Access, mount a folder, or seed test files"
                 }
                 _snackbarEvents.tryEmit(msg)
                 if (session.recoverableFound > 0) {
@@ -224,7 +304,7 @@ class RecovoViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val count = repository.protectMediaUris(uris)
             refreshStorageTelemetry()
-            _snackbarEvents.tryEmit("Protected $count file(s) in local Recycle Shield")
+            _snackbarEvents.tryEmit("Protected $count file(s) in Recycle Shield & Shadow Bin")
         }
     }
 
@@ -331,6 +411,10 @@ class RecovoViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setFlagDuplicates(enabled: Boolean) {
         viewModelScope.launch { repository.setFlagDuplicates(enabled) }
+    }
+
+    fun setShadowBinEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setShadowBinEnabled(enabled) }
     }
 
     fun setDarkThemeEnabled(enabled: Boolean) {

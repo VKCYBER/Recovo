@@ -316,7 +316,7 @@ fun VaultScreen(
                                 color = ext.intactGreen
                             )
                             Text(
-                                text = "AI ${session.avgAiConfidence}%",
+                                text = "${session.avgIntegrityScore}% intact",
                                 style = RecovoMonoSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

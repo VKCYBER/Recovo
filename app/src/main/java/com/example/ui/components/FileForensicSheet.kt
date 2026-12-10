@@ -19,10 +19,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DriveFileMove
-import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -59,6 +59,7 @@ fun FileForensicSheet(
     onDismiss: () -> Unit,
     onRestoreToVault: () -> Unit,
     onExportToFolder: () -> Unit,
+    onRestoreSystemTrash: (() -> Unit)? = null,
     onShareRestored: (() -> Unit)?
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -101,8 +102,8 @@ fun FileForensicSheet(
                     )
                 }
                 Spacer(modifier = Modifier.width(12.dp))
-                AiConfidenceRing(
-                    confidence = file.aiConfidence,
+                IntegrityScoreRing(
+                    score = file.integrityScore,
                     tierName = file.integrityTier,
                     size = 56.dp
                 )
@@ -154,7 +155,7 @@ fun FileForensicSheet(
                 Spacer(modifier = Modifier.height(16.dp))
             }
 
-            // On-Device ML Neural Breakdown
+            // Forensic Integrity Breakdown
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -165,14 +166,14 @@ fun FileForensicSheet(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        imageVector = Icons.Filled.Psychology,
+                        imageVector = Icons.Filled.VerifiedUser,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = stringResource(R.string.sheet_ai_analysis),
+                        text = stringResource(R.string.sheet_forensic_analysis),
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -187,7 +188,7 @@ fun FileForensicSheet(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Text(
-                    text = file.aiDiagnosis,
+                    text = file.forensicSummary,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -262,6 +263,27 @@ fun FileForensicSheet(
             }
 
             Spacer(modifier = Modifier.height(20.dp))
+
+            // Native Android 11+ System Trash One-Tap Un-Trash CTA
+            if (file.isSystemTrash && onRestoreSystemTrash != null) {
+                Button(
+                    onClick = onRestoreSystemTrash,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("sheet_untrash_android_button"),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Restore,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(text = stringResource(R.string.btn_untrash_android))
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
 
             // Action Buttons
             Row(

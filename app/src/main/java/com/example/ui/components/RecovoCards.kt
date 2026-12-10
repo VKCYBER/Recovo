@@ -102,8 +102,8 @@ fun integrityColor(tierName: String): Color {
 }
 
 @Composable
-fun AiConfidenceRing(
-    confidence: Int,
+fun IntegrityScoreRing(
+    score: Int,
     tierName: String,
     size: Dp = 44.dp,
     modifier: Modifier = Modifier
@@ -124,13 +124,13 @@ fun AiConfidenceRing(
             drawArc(
                 color = ringColor,
                 startAngle = -90f,
-                sweepAngle = (confidence.coerceIn(0, 100) / 100f) * 360f,
+                sweepAngle = (score.coerceIn(0, 100) / 100f) * 360f,
                 useCenter = false,
                 style = stroke
             )
         }
         Text(
-            text = "$confidence%",
+            text = "$score%",
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
             color = ringColor
         )
@@ -285,8 +285,8 @@ fun RecoveredFileRowCard(
 
             Spacer(modifier = Modifier.width(8.dp))
 
-            AiConfidenceRing(
-                confidence = file.aiConfidence,
+            IntegrityScoreRing(
+                score = file.integrityScore,
                 tierName = file.integrityTier,
                 size = 44.dp
             )
@@ -357,7 +357,7 @@ fun RecoveredFileGridCard(
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
                     Text(
-                        text = "AI ${file.aiConfidence}%",
+                        text = "${file.integrityScore}%",
                         style = RecovoMonoSmall.copy(fontWeight = FontWeight.Bold),
                         color = integrityColor(file.integrityTier)
                     )

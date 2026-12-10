@@ -6,27 +6,11 @@ on:
       - "v*"
   workflow_dispatch:
     inputs:
-      create_release:
-        description: "Publish a GitHub Release with the built APK (does not use Actions artifact quota)"
-        required: false
-        default: "true"
-        type: choice
-        options:
-          - "true"
-          - "false"
       release_tag:
-        description: "Optional tag name when publishing a manual release (defaults to v<versionName>)"
+        description: "Optional tag name for the GitHub Release (defaults to v<versionName>)"
         required: false
         default: ""
         type: string
-      upload_artifact:
-        description: "Also upload as a workflow artifact (uses GitHub Actions storage quota)"
-        required: false
-        default: "false"
-        type: choice
-        options:
-          - "false"
-          - "true"
 
 permissions:
   contents: write
@@ -51,13 +35,29 @@ jobs:
         with:
           cache-disabled: true
 
-      - name: Extract app version
+      - name: Extract app version and release tag
         id: app_version
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+          GITHUB_REF: ${{ github.ref }}
         run: |
           VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
           VERSION_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')
-          echo "version_name=${VERSION_NAME:-1.1.0}" >> "$GITHUB_OUTPUT"
-          echo "version_code=${VERSION_CODE:-2}" >> "$GITHUB_OUTPUT"
+          VERSION_NAME="${VERSION_NAME:-1.2.0}"
+          VERSION_CODE="${VERSION_CODE:-3}"
+
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            RELEASE_TAG="$REF_NAME"
+          elif [ -n "$INPUT_TAG" ]; then
+            RELEASE_TAG="$INPUT_TAG"
+          else
+            RELEASE_TAG="v${VERSION_NAME}"
+          fi
+
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Prepare release signing keystore
         id: signing
@@ -124,10 +124,9 @@ jobs:
           echo "apk_name=Recovo-v${VERSION_NAME}-release.apk" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.create_release != 'false'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag || format('v{0}', steps.app_version.outputs.version_name) }}
+          tag_name: ${{ steps.app_version.outputs.release_tag }}
           name: Recovo v${{ steps.app_version.outputs.version_name }}
           generate_release_notes: true
           make_latest: true
@@ -137,22 +136,11 @@ jobs:
           body: |
             ## Recovo v${{ steps.app_version.outputs.version_name }} (Build ${{ steps.app_version.outputs.version_code }})
 
-            On-device, 100% offline Android file and media recovery powered by **RecovoNet-Lite v1.0** local ML and Ultra Scan binary carving.
+            On-device, 100% offline Android file and media recovery powered by deep binary signature analysis and Ultra Scan stream carving.
 
             ### Downloads
             - `Recovo-v${{ steps.app_version.outputs.version_name }}-release.apk`
             - `SHA256SUMS.txt` (SHA-256 verification checksum)
-
-      - name: Optional workflow artifact upload
-        if: inputs.upload_artifact == 'true'
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: Recovo-v${{ steps.app_version.outputs.version_name }}-release-apk
-          path: |
-            dist/Recovo-v${{ steps.app_version.outputs.version_name }}-release.apk
-            dist/SHA256SUMS.txt
-          retention-days: 1
 
       - name: Clean up keystore file
         if: always()

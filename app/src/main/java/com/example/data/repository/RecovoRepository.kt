@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import android.app.PendingIntent
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
@@ -13,8 +14,14 @@ import com.example.data.local.ScanMode
 import com.example.data.local.ScanSessionEntity
 import com.example.engine.DeepScanEngine
 import com.example.engine.LiveScanProgress
+import com.example.engine.MediaStoreTrashScanner
+import com.example.engine.ShadowBinStatus
+import com.example.engine.ShadowRecycleBinManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import java.io.File
 
 data class StorageTelemetry(
@@ -31,13 +38,41 @@ class RecovoRepository(
     private val context: Context,
     private val dao: RecovoDao,
     private val preferences: RecovoPreferences,
-    private val scanEngine: DeepScanEngine
+    private val scanEngine: DeepScanEngine,
+    private val shadowRecycleBin: ShadowRecycleBinManager
 ) {
     val recoveredFiles: Flow<List<RecoveredFileEntity>> = dao.observeAllRecoveredFiles()
     val restoredFiles: Flow<List<RecoveredFileEntity>> = dao.observeRestoredFiles()
     val scanSessions: Flow<List<ScanSessionEntity>> = dao.observeScanSessions()
     val mountedFolders: Flow<List<MountedFolderEntity>> = dao.observeMountedFolders()
     val settings: Flow<RecovoSettings> = preferences.settingsFlow
+    val shadowBinStatus: StateFlow<ShadowBinStatus> = shadowRecycleBin.status
+
+    fun hasAllFilesAccess(): Boolean = scanEngine.hasAllFilesAccess()
+
+    fun startShadowMonitoring() = shadowRecycleBin.startMonitoring()
+
+    fun stopShadowMonitoring() = shadowRecycleBin.stopMonitoring()
+
+    suspend fun snapshotShadowBinNow(): Int = withContext(Dispatchers.IO) {
+        shadowRecycleBin.snapshotRecentFilesNow()
+    }
+
+    fun buildSystemTrashRestoreIntent(items: List<RecoveredFileEntity>): PendingIntent? {
+        val uris = items.filter { it.isSystemTrash }.map { Uri.parse(it.sourceUri) }
+        return MediaStoreTrashScanner.buildRestoreTrashIntent(context, uris)
+    }
+
+    suspend fun markSystemTrashItemsRestored(items: List<RecoveredFileEntity>) {
+        val now = System.currentTimeMillis()
+        for (item in items) {
+            dao.markAsRestored(
+                id = item.id,
+                restoredPath = item.originalPath,
+                restoredAt = now
+            )
+        }
+    }
 
     suspend fun mountSafFolder(treeUri: Uri): MountedFolderEntity {
         val label = scanEngine.resolveTreeDisplayName(treeUri)
@@ -61,7 +96,6 @@ class RecovoRepository(
         val folders = dao.getMountedFoldersOnce()
         val currentSettings = preferences.settingsFlow.first()
 
-        // Create session placeholder to link discovered files
         val tempSession = ScanSessionEntity(
             mode = mode.name,
             startedAt = startedAt,
@@ -71,7 +105,7 @@ class RecovoRepository(
             bytesScanned = 0L,
             recoverableFound = 0,
             carvedStreamsFound = 0,
-            avgAiConfidence = 0
+            avgIntegrityScore = 0
         )
         val sessionId = dao.insertScanSession(tempSession)
 
@@ -92,8 +126,8 @@ class RecovoRepository(
             dao.updateMountedFolderCount(uri, count)
         }
 
-        val avgConf = if (summary.files.isEmpty()) 0
-        else summary.files.map { it.aiConfidence }.average().toInt()
+        val avgScore = if (summary.files.isEmpty()) 0
+        else summary.files.map { it.integrityScore }.average().toInt()
 
         val completedSession = tempSession.copy(
             id = sessionId,
@@ -103,7 +137,7 @@ class RecovoRepository(
             bytesScanned = summary.bytesScanned,
             recoverableFound = summary.files.size,
             carvedStreamsFound = summary.carvedStreamsFound,
-            avgAiConfidence = avgConf
+            avgIntegrityScore = avgScore
         )
         dao.insertScanSession(completedSession)
         return completedSession
@@ -149,6 +183,7 @@ class RecovoRepository(
     suspend fun setCarveEmbeddedStreams(enabled: Boolean) = preferences.setCarveEmbeddedStreams(enabled)
     suspend fun setAutoRepairExtensions(enabled: Boolean) = preferences.setAutoRepairExtensions(enabled)
     suspend fun setFlagDuplicates(enabled: Boolean) = preferences.setFlagDuplicates(enabled)
+    suspend fun setShadowBinEnabled(enabled: Boolean) = preferences.setShadowBinEnabled(enabled)
     suspend fun setDarkThemeEnabled(enabled: Boolean) = preferences.setDarkThemeEnabled(enabled)
 
     fun readStorageTelemetry(): StorageTelemetry {
