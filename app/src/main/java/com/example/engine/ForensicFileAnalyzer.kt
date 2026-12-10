@@ -25,19 +25,24 @@ data class ForensicAnalysisResult(
     val hexPreview: String,
     val widthPx: Int,
     val heightPx: Int,
+    val effectiveDateMillis: Long,
+    val dateSource: String,
+    val ageBucket: AgeBucket,
+    val relativeAgeLabel: String,
     val forensicSummary: String
 )
 
 /**
  * Deterministic on-device binary forensic analyzer.
  * Verifies magic-byte headers, EOF trailers, Shannon entropy, null-sector overwrites,
- * container structure, and BitmapFactory image decodability strictly offline.
+ * container structure, BitmapFactory decodability, and embedded historical EXIF/PDF/MP4 dates.
  */
 object ForensicFileAnalyzer {
 
     fun analyze(
         originalFileName: String,
         sizeBytes: Long,
+        lastModifiedMillis: Long,
         headerBuffer: ByteArray,
         tailBuffer: ByteArray,
         fullImageBytesForProbe: ByteArray?,
@@ -138,7 +143,15 @@ object ForensicFileAnalyzer {
             0.40f
         }
 
-        // Deterministic weighted forensic integrity score (0..100)
+        // Extract historical EXIF / PDF / MP4 / filename capture date
+        val metadata = ForensicMetadataExtractor.extract(
+            fileName = originalFileName,
+            signatureId = signature?.id,
+            headerBuffer = fullImageBytesForProbe ?: headerBuffer,
+            tailBuffer = tailBuffer,
+            filesystemLastModified = lastModifiedMillis
+        )
+
         var score = 0f
         score += headerScore * 34f
         score += (if (trailerValid) 1.0f else 0.20f) * 20f
@@ -177,6 +190,7 @@ object ForensicFileAnalyzer {
             isCarvedStream = isCarvedStream,
             widthPx = widthPx,
             heightPx = heightPx,
+            metadata = metadata,
             tier = integrityTier
         )
 
@@ -200,6 +214,10 @@ object ForensicFileAnalyzer {
             hexPreview = hexDump,
             widthPx = widthPx,
             heightPx = heightPx,
+            effectiveDateMillis = metadata.effectiveDateMillis,
+            dateSource = metadata.dateSource,
+            ageBucket = metadata.ageBucket,
+            relativeAgeLabel = metadata.relativeAgeLabel,
             forensicSummary = summary
         )
     }
@@ -236,6 +254,7 @@ object ForensicFileAnalyzer {
         isCarvedStream: Boolean,
         widthPx: Int,
         heightPx: Int,
+        metadata: HistoricalMetadata,
         tier: IntegrityTier
     ): String {
         val parts = mutableListOf<String>()
@@ -248,6 +267,8 @@ object ForensicFileAnalyzer {
         } else {
             parts.add("Unrecognized binary header — extension-based inspection")
         }
+
+        parts.add("${metadata.dateSource}: ${metadata.formattedDate} (${metadata.relativeAgeLabel})")
 
         if (widthPx > 0 && heightPx > 0) {
             parts.add("Decoded ${widthPx}×${heightPx}px frame")

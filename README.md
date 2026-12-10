@@ -1,27 +1,27 @@
 # Recovo — On-Device Offline File & Media Recovery
 
-**Recovo** is a privacy-first Android application for recovering accidentally deleted files, folders, and media using **100% offline, on-device** deep binary signature analysis and multi-pass stream carving. Zero cloud calls, zero network permissions, and zero broad storage permissions.
+**Recovo** is a privacy-first Android application for recovering accidentally deleted files, folders, and media using **100% offline, on-device** deep binary signature analysis, historical metadata extraction, and multi-pass stream carving. Zero cloud calls and zero network permissions.
 
 ---
 
 ## Key Features
 
-- **Three-Tier Scan Algorithms**
-  - **Quick Scan (Pass 1):** Rapid directory indexing across mounted folders, hidden trash entries (`.trashed-*`, `.pending-*`), and residual temp files.
-  - **Deep Scan (Pass 2):** Raw binary magic-byte header verification across 14+ file formats (JPEG, PNG, WebP, GIF, BMP, MP4/MOV, MKV, MP3, WAV, OGG, FLAC, PDF, ZIP/Office, SQLite), Shannon entropy measurement, EOF trailer validation, and automatic stripped-extension repair.
-  - **Ultra Scan (Pass 3 — Maximum Recovery):** Sliding-window binary stream carving inside raw `.bin`, `.cache`, and `.thumbdata` containers to extract embedded JPEG, PNG, and PDF streams with full structural verification.
-- **Deterministic Forensic Integrity Analyzer**
+- **Four-Tier Scan Algorithms**
+  - **Quick Scan (Pass 1):** Rapid directory indexing across mounted folders, hidden trash entries (`.trashed-*`, `.pending-*`), Android 11+ MediaStore Trash, and residual temp files.
+  - **Deep Scan (Pass 2):** Raw binary magic-byte header verification across **20 file formats** (JPEG, PNG, WebP, HEIC, GIF, BMP, MP4/MOV, M4A, 3GP, AVI, MKV, MP3, WAV, OGG, FLAC, PDF, ZIP/Office, RAR, 7-Zip, SQLite), Shannon entropy measurement, EOF trailer validation, and automatic stripped-extension repair.
+  - **Ultra Scan (Pass 3):** 64 KB constant-RAM chunked binary stream carving inside `.bin`, `.cache`, and `.thumbdata` containers across **7 embedded formats** (JPEG, PNG, PDF, GIF, WebP, WAV, ZIP).
+  - **Deepest Scan (Pass 4 — All-Time Multi-Year Archive):** Exhaustive depth-10 external storage & legacy cache crawl (`LOST.DIR`, `.thumbnails`, legacy WhatsApp/Telegram media & `.Shared` caches, hidden `.Trash` folders, extensionless orphan recovery via raw magic headers) designed to recover files from months and years ago.
+- **Historical Timestamp & Multi-Year Timeline Recovery**
+  - Extracts authentic original dates directly from inside file bytes even when filesystem modification times were overwritten: **JPEG EXIF Original**, **PDF `/CreationDate`**, **MP4/MOV `mvhd` atoms**, and **Filename Date Stamps**.
+  - Filter recovered files by age bucket (**7 Days**, **30 Days**, **Months Ago**, **1–2 Years**, **2+ Years Old**) and sort by **Oldest First (Years)**, **Newest First**, **Highest Integrity**, or **Largest First**.
+- **Deterministic Forensic Integrity Analyzer & Inspector**
   - Verifies magic-byte headers, EOF trailers, Shannon entropy, null-sector overwrites, container alignment, and `BitmapFactory` image decodability locally on device.
-  - Classifies files as **Intact**, **Repairable**, or **Fragmented** and flags exact duplicates using SHA-256 fingerprints.
-- **Forensic File Inspector**
-  - Real decoded image previews, structural integrity breakdown, and a live 64-byte **Hex + ASCII Header Inspector**.
-- **Air-Gapped Offline Vault & SAF Export**
-  - Restore recovered files into Recovo's private local Vault, export directly to any user-selected folder via Android's Storage Access Framework (`OpenDocumentTree`), or share securely via `FileProvider`.
-- **Zero-Permission Privacy Architecture**
-  - No `INTERNET` permission.
-  - No broad storage permissions (`READ_EXTERNAL_STORAGE`, `READ_MEDIA_*`, `MANAGE_EXTERNAL_STORAGE`). Uses Android **Storage Access Framework (SAF)** and the **Android Photo Picker**.
-- **Built-in Recovery Lab**
-  - Seed real on-disk test artifacts (stripped-extension JPEGs, hidden trashed PNGs, embedded streams inside `.thumbdata4_cache.bin`, valid PDFs, 16-bit PCM WAV audio, and partially overwritten sectors) to test Quick, Deep, and Ultra Scan immediately.
+  - Real decoded image previews, historical timeline provenance, SHA-256 duplicate flagging, and a live 64-byte **Hex + ASCII Header Inspector**.
+- **Non-Root Recovery Engines & Air-Gapped Offline Vault**
+  - Optional Android 11+ All Files Access (`MANAGE_EXTERNAL_STORAGE`) for hidden `.thumbnails` / `LOST.DIR` / legacy cache scanning, paired with Android **Storage Access Framework (SAF)**, **Android Photo Picker**, background **`FileObserver` Shadow Recycle Bin**, and **Android 11+ MediaStore System Trash** one-tap restore.
+  - Restore recovered files into Recovo's private local Vault, export directly to any user-selected folder via SAF (`OpenDocumentTree`), or share securely via `FileProvider`.
+- **Built-in Multi-Year Recovery Lab**
+  - Seed real on-disk historical test artifacts spanning 2021–2026 (EXIF-dated photos, PDF `/CreationDate` documents, `LOST.DIR` extensionless orphans, embedded streams inside `.thumbdata4_cache.bin`, and 16-bit PCM WAV audio) to verify Deepest Scan immediately.
 
 ---
 
@@ -98,8 +98,8 @@ Add the following secrets in **GitHub Repository → Settings → Secrets and va
 
 - **Tag-based release (automatic GitHub Release):**
   ```bash
-  git tag v1.2.0
-  git push origin v1.2.0
+  git tag v1.3.0
+  git push origin v1.3.0
   ```
 - **Manual trigger:** Open the **Actions** tab → **Release APK Build** → **Run workflow** (publishes directly to **GitHub Releases**, bypassing GitHub Actions artifact storage quota).
 
@@ -109,6 +109,7 @@ Each run attaches `Recovo-v<version>-release.apk` and `SHA256SUMS.txt` directly 
 
 ## Version History
 
+- **v1.3.0 (versionCode 4)** — Added **Deepest Scan (All-Time)** for multi-year deleted/orphaned file recovery (`LOST.DIR`, legacy WhatsApp/Telegram caches, depth-10 crawl), expanded binary registry to 20 signatures & 7-format 64 KB chunked carver, added EXIF/PDF/MP4 historical timestamp extraction, and added multi-year timeline filters & sort controls.
 - **v1.2.0 (versionCode 3)** — Added non-root Deep Cache & `.thumbnails` scanning (`MANAGE_EXTERNAL_STORAGE`), 64 KB chunked `.thumbdata` stream carver, preventative `FileObserver` Shadow Recycle Bin, and Android 11+ MediaStore Trash one-tap restoration.
 - **v1.1.0 (versionCode 2)** — Added GitHub Actions Release APK CI/CD workflow with automated signing, SHA-256 verification checksums, and pure deterministic forensic binary scanning.
 - **v1.0 (versionCode 1)** — Initial release of Recovo with Quick/Deep/Ultra Scan, sliding-window stream carving, Forensic Hex Inspector, and Offline Vault.

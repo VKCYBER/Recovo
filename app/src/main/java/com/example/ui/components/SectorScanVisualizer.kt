@@ -61,9 +61,11 @@ fun SectorScanVisualizer(
         ScanMode.QUICK -> MaterialTheme.colorScheme.primary
         ScanMode.DEEP -> extColors.ultraCyan
         ScanMode.ULTRA -> extColors.intactGreen
+        ScanMode.DEEPEST -> extColors.repairAmber
     }
     val secondaryColor = when (selectedMode) {
         ScanMode.ULTRA -> extColors.ultraCyan
+        ScanMode.DEEPEST -> extColors.intactGreen
         else -> MaterialTheme.colorScheme.primary
     }
 

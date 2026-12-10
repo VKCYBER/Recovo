@@ -35,7 +35,6 @@ data class BinarySignature(
     fun hasValidTrailer(tail: ByteArray): Boolean {
         val tr = trailerBytes ?: return true
         if (tail.size < tr.size) return false
-        // Search within last 128 bytes in case of trailing padding
         val searchStart = (tail.size - 128).coerceAtLeast(0)
         for (i in tail.size - tr.size downTo searchStart) {
             var match = true
@@ -96,6 +95,20 @@ object FileSignatureRegistry {
             hexDisplay = "52 49 46 46 · WEBP"
         ),
         BinarySignature(
+            id = "heic",
+            formatName = "HEIC / HEIF Photo",
+            extension = "heic",
+            mimeType = "image/heic",
+            category = MediaCategory.PHOTOS,
+            headerBytes = byteArrayOf(0x66, 0x74, 0x79, 0x70),
+            headerOffset = 4,
+            secondaryBytes = byteArrayOf(0x68, 0x65, 0x69, 0x63),
+            secondaryOffset = 8,
+            expectedEntropyMin = 0.75f,
+            expectedEntropyMax = 1.0f,
+            hexDisplay = "66 74 79 70 68 65 69 63 (ftypheic)"
+        ),
+        BinarySignature(
             id = "gif",
             formatName = "GIF Animation",
             extension = "gif",
@@ -105,7 +118,7 @@ object FileSignatureRegistry {
             trailerBytes = byteArrayOf(0x00, 0x3B),
             expectedEntropyMin = 0.50f,
             expectedEntropyMax = 0.99f,
-            hexDisplay = "47 49 46 38"
+            hexDisplay = "47 49 46 38 (GIF8)"
         ),
         BinarySignature(
             id = "bmp",
@@ -119,6 +132,34 @@ object FileSignatureRegistry {
             hexDisplay = "42 4D"
         ),
         BinarySignature(
+            id = "m4a",
+            formatName = "M4A / AAC Audio",
+            extension = "m4a",
+            mimeType = "audio/mp4",
+            category = MediaCategory.AUDIO,
+            headerBytes = byteArrayOf(0x66, 0x74, 0x79, 0x70),
+            headerOffset = 4,
+            secondaryBytes = byteArrayOf(0x4D, 0x34, 0x41, 0x20),
+            secondaryOffset = 8,
+            expectedEntropyMin = 0.75f,
+            expectedEntropyMax = 1.0f,
+            hexDisplay = "66 74 79 70 4D 34 41 (ftypM4A)"
+        ),
+        BinarySignature(
+            id = "3gp",
+            formatName = "3GP Mobile Video",
+            extension = "3gp",
+            mimeType = "video/3gpp",
+            category = MediaCategory.VIDEOS,
+            headerBytes = byteArrayOf(0x66, 0x74, 0x79, 0x70),
+            headerOffset = 4,
+            secondaryBytes = byteArrayOf(0x33, 0x67, 0x70),
+            secondaryOffset = 8,
+            expectedEntropyMin = 0.75f,
+            expectedEntropyMax = 1.0f,
+            hexDisplay = "66 74 79 70 33 67 70 (ftyp3gp)"
+        ),
+        BinarySignature(
             id = "mp4",
             formatName = "MP4 / MOV Video",
             extension = "mp4",
@@ -129,6 +170,19 @@ object FileSignatureRegistry {
             expectedEntropyMin = 0.78f,
             expectedEntropyMax = 1.0f,
             hexDisplay = "00 00 00 xx 66 74 79 70"
+        ),
+        BinarySignature(
+            id = "avi",
+            formatName = "AVI Video",
+            extension = "avi",
+            mimeType = "video/x-msvideo",
+            category = MediaCategory.VIDEOS,
+            headerBytes = byteArrayOf(0x52, 0x49, 0x46, 0x46),
+            secondaryBytes = byteArrayOf(0x41, 0x56, 0x49, 0x20),
+            secondaryOffset = 8,
+            expectedEntropyMin = 0.72f,
+            expectedEntropyMax = 1.0f,
+            hexDisplay = "52 49 46 46 · AVI "
         ),
         BinarySignature(
             id = "mkv",
@@ -150,7 +204,7 @@ object FileSignatureRegistry {
             headerBytes = byteArrayOf(0x49, 0x44, 0x33),
             expectedEntropyMin = 0.72f,
             expectedEntropyMax = 1.0f,
-            hexDisplay = "49 44 33"
+            hexDisplay = "49 44 33 (ID3)"
         ),
         BinarySignature(
             id = "wav",
@@ -167,14 +221,14 @@ object FileSignatureRegistry {
         ),
         BinarySignature(
             id = "ogg",
-            formatName = "OGG Vorbis Audio",
+            formatName = "OGG / Opus Audio",
             extension = "ogg",
             mimeType = "audio/ogg",
             category = MediaCategory.AUDIO,
             headerBytes = byteArrayOf(0x4F, 0x67, 0x67, 0x53),
             expectedEntropyMin = 0.72f,
             expectedEntropyMax = 1.0f,
-            hexDisplay = "4F 67 67 53"
+            hexDisplay = "4F 67 67 53 (OggS)"
         ),
         BinarySignature(
             id = "flac",
@@ -185,7 +239,7 @@ object FileSignatureRegistry {
             headerBytes = byteArrayOf(0x66, 0x4C, 0x61, 0x43),
             expectedEntropyMin = 0.70f,
             expectedEntropyMax = 1.0f,
-            hexDisplay = "66 4C 61 43"
+            hexDisplay = "66 4C 61 43 (fLaC)"
         ),
         BinarySignature(
             id = "pdf",
@@ -206,9 +260,32 @@ object FileSignatureRegistry {
             mimeType = "application/zip",
             category = MediaCategory.ARCHIVES,
             headerBytes = byteArrayOf(0x50, 0x4B, 0x03, 0x04),
+            trailerBytes = byteArrayOf(0x50, 0x4B, 0x05, 0x06),
             expectedEntropyMin = 0.75f,
             expectedEntropyMax = 1.0f,
             hexDisplay = "50 4B 03 04 (PK..)"
+        ),
+        BinarySignature(
+            id = "rar",
+            formatName = "RAR Archive",
+            extension = "rar",
+            mimeType = "application/vnd.rar",
+            category = MediaCategory.ARCHIVES,
+            headerBytes = byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07),
+            expectedEntropyMin = 0.75f,
+            expectedEntropyMax = 1.0f,
+            hexDisplay = "52 61 72 21 1A 07 (Rar!)"
+        ),
+        BinarySignature(
+            id = "7z",
+            formatName = "7-Zip Archive",
+            extension = "7z",
+            mimeType = "application/x-7z-compressed",
+            category = MediaCategory.ARCHIVES,
+            headerBytes = byteArrayOf(0x37, 0x7A, 0xBC.toByte(), 0xAF.toByte(), 0x27, 0x1C),
+            expectedEntropyMin = 0.75f,
+            expectedEntropyMax = 1.0f,
+            hexDisplay = "37 7A BC AF 27 1C"
         ),
         BinarySignature(
             id = "sqlite",
@@ -259,7 +336,7 @@ object FileSignatureRegistry {
             val v = b.toInt() and 0xFF
             when {
                 v == 9 || v == 10 || v == 13 || v in 32..126 -> printable++
-                v in 128..244 -> printable++ // Allow UTF-8 multibyte
+                v in 128..244 -> printable++
                 else -> controlBad++
             }
         }

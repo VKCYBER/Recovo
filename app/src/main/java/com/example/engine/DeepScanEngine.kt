@@ -33,7 +33,7 @@ import kotlin.math.sin
 
 data class LiveScanProgress(
     val isScanning: Boolean = false,
-    val mode: ScanMode = ScanMode.ULTRA,
+    val mode: ScanMode = ScanMode.DEEPEST,
     val progressFraction: Float = 0f,
     val currentStage: String = "Ready",
     val currentPath: String = "",
@@ -42,7 +42,6 @@ data class LiveScanProgress(
     val recoverableFound: Int = 0,
     val carvedStreamsFound: Int = 0,
     val systemTrashFound: Int = 0,
-    // 64 sector telemetry states: 0=idle, 1=scanning, 2=intact, 3=carved/repairable, 4=fragmented
     val sectorStates: List<Int> = List(64) { 0 }
 )
 
@@ -101,16 +100,29 @@ class DeepScanEngine(
     ): DeepScanSummary = withContext(Dispatchers.IO) {
         val sectors = MutableList(64) { 0 }
         val candidates = mutableListOf<ScanCandidate>()
+        val seenCandidateKeys = HashSet<String>()
         val folderCounts = mutableMapOf<String, Int>()
-        var targetsScanned = 1 // Local partitions always scanned
+        var targetsScanned = 1
         var systemTrashFound = 0
+        val isDeepest = mode == ScanMode.DEEPEST
+
+        fun addUniqueCandidate(c: ScanCandidate) {
+            val key = c.localFile?.absolutePath ?: c.uriString
+            if (seenCandidateKeys.add(key)) {
+                candidates.add(c)
+            }
+        }
 
         onProgress(
             LiveScanProgress(
                 isScanning = true,
                 mode = mode,
                 progressFraction = 0.04f,
-                currentStage = "Enumerating trash, shadow bin, caches & mounted folders…",
+                currentStage = if (isDeepest) {
+                    "Deepest Pass · Mapping multi-year archives, LOST.DIR, caches & trash…"
+                } else {
+                    "Enumerating trash, shadow bin, caches & mounted folders…"
+                },
                 currentPath = "/storage/local_partitions",
                 sectorStates = sectors.toList()
             )
@@ -120,7 +132,7 @@ class DeepScanEngine(
         if (MediaStoreTrashScanner.isSupported()) {
             val trashedItems = MediaStoreTrashScanner.queryTrashedMedia(context)
             for (trash in trashedItems) {
-                candidates.add(
+                addUniqueCandidate(
                     ScanCandidate(
                         displayName = trash.displayName,
                         pathLabel = trash.relativePath,
@@ -142,7 +154,7 @@ class DeepScanEngine(
         // TRICK B: Preventative Shadow Recycle Bin backups (FileObserver snapshots)
         val shadowEntries = shadowRecycleBin.listShadowEntries()
         for (entry in shadowEntries) {
-            candidates.add(
+            addUniqueCandidate(
                 ScanCandidate(
                     displayName = entry.originalName,
                     pathLabel = entry.originalPath,
@@ -157,30 +169,37 @@ class DeepScanEngine(
         }
         if (shadowEntries.isNotEmpty()) targetsScanned++
 
-        // TRICK A (External): When Android 11+ All Files Access is granted, scan external storage
-        // hidden directories (/.thumbnails, /.Trash, cache folders, .thumbdata4--* blobs)
+        // TRICK A (External): When Android 11+ All Files Access is granted, perform deep
+        // multi-year archive walk across hidden folders, .thumbnails, .thumbdata*, LOST.DIR,
+        // and legacy messaging caches (WhatsApp, Telegram, Messenger, Download, DCIM)
         if (hasAllFilesAccess()) {
             onProgress(
                 LiveScanProgress(
                     isScanning = true,
                     mode = mode,
                     progressFraction = 0.08f,
-                    currentStage = "Scanning external .thumbnails, .thumbdata & hidden caches…",
+                    currentStage = if (isDeepest) {
+                        "Deepest Walk · Scanning LOST.DIR, WhatsApp/Telegram caches & .thumbdata…"
+                    } else {
+                        "Scanning external .thumbnails, .thumbdata & hidden caches…"
+                    },
                     currentPath = Environment.getExternalStorageDirectory().absolutePath,
                     systemTrashFound = systemTrashFound,
                     sectorStates = sectors.toList()
                 )
             )
-            collectExternalHiddenAndCaches(mode, candidates)
+            collectExternalHiddenAndHistoricalCaches(mode, ::addUniqueCandidate)
             targetsScanned++
         }
 
-        // Local on-device app partitions (RecoveryLab, RecycleShield, residual cache)
-        collectLocalDirectory(labSandboxDir, "Local Recovery Lab", candidates)
-        collectLocalDirectory(recycleShieldDir, "Recycle Shield", candidates)
-        collectResidualCache(candidates)
+        // Local app partitions (RecoveryLab, RecycleShield, residual cache)
+        collectLocalDirectory(labSandboxDir, "Local Recovery Lab", ::addUniqueCandidate, maxDepth = if (isDeepest) 8 else 5)
+        collectLocalDirectory(recycleShieldDir, "Recycle Shield", ::addUniqueCandidate, maxDepth = if (isDeepest) 8 else 5)
+        collectResidualCache(::addUniqueCandidate)
 
         // User-mounted Android Storage Access Framework folders
+        val safMaxDepth = if (isDeepest) 8 else 4
+        val safMaxItems = if (isDeepest) 1_000 else 450
         for (folder in mountedFolders) {
             coroutineContext.ensureActive()
             val treeUri = Uri.parse(folder.treeUri)
@@ -191,12 +210,15 @@ class DeepScanEngine(
                     treeUri = treeUri,
                     parentDocId = rootDocId,
                     pathPrefix = folder.displayName,
-                    candidates = candidates,
+                    addCandidate = ::addUniqueCandidate,
+                    currentCount = { candidates.size },
+                    maxItems = safMaxItems,
+                    maxDepth = safMaxDepth,
                     depth = 0
                 )
                 targetsScanned++
             } catch (_: SecurityException) {
-                // Permission revoked externally; skip safely
+                // Skip revoked tree safely
             } catch (_: Exception) {
                 // Skip unreadable tree safely
             }
@@ -211,8 +233,8 @@ class DeepScanEngine(
 
         val totalWork = maxOf(candidates.size, 1)
 
-        // Clear stale carved files before a fresh Ultra Scan
-        if (mode == ScanMode.ULTRA && settings.carveEmbeddedStreams) {
+        val shouldCarve = (mode == ScanMode.ULTRA || mode == ScanMode.DEEPEST) && settings.carveEmbeddedStreams
+        if (shouldCarve) {
             carvedCacheDir.listFiles()?.forEach { it.delete() }
         }
 
@@ -229,8 +251,9 @@ class DeepScanEngine(
                     progressFraction = 0.12f + (index.toFloat() / totalWork) * 0.84f,
                     currentStage = when (mode) {
                         ScanMode.QUICK -> "Pass 1 · Indexing system trash, shadow bin & metadata"
-                        ScanMode.DEEP -> "Pass 2 · Analyzing hidden caches & binary magic headers"
-                        ScanMode.ULTRA -> "Pass 3 · Chunked .thumbdata carving & full integrity scan"
+                        ScanMode.DEEP -> "Pass 2 · Analyzing hidden caches & 20 binary magic headers"
+                        ScanMode.ULTRA -> "Pass 3 · Chunked .thumbdata carving & integrity check"
+                        ScanMode.DEEPEST -> "Pass 4 · Deepest 7-format carving & multi-year EXIF date recovery"
                     },
                     currentPath = candidate.pathLabel,
                     filesInspected = filesInspected,
@@ -244,13 +267,14 @@ class DeepScanEngine(
 
             filesInspected++
 
-            val isContainerForCarving = candidate.displayName.endsWith(".bin", ignoreCase = true) ||
-                candidate.displayName.contains("thumbdata", ignoreCase = true) ||
-                candidate.displayName.endsWith(".cache", ignoreCase = true)
+            val nameLower = candidate.displayName.lowercase()
+            val isContainerForCarving = nameLower.endsWith(".bin") ||
+                nameLower.contains("thumbdata") ||
+                nameLower.endsWith(".cache") ||
+                (isDeepest && (nameLower.endsWith(".db") || nameLower.endsWith(".dat") || nameLower.endsWith(".exo")))
 
-            // TRICK A (ULTRA SCAN): OOM-safe 64 KB chunked streaming carver for .thumbdata / .bin / .cache
-            if (mode == ScanMode.ULTRA && settings.carveEmbeddedStreams && isContainerForCarving) {
-                val carvedArtifacts = carveCandidateStreaming(candidate) { !coroutineContext.isActive }
+            if (shouldCarve && isContainerForCarving) {
+                val carvedArtifacts = carveCandidateStreaming(candidate, deepestMode = isDeepest) { !coroutineContext.isActive }
                 bytesScanned += candidate.sizeBytes
                 if (carvedArtifacts.isNotEmpty()) {
                     for (artifact in carvedArtifacts) {
@@ -267,12 +291,11 @@ class DeepScanEngine(
                         }
                     }
                     sectors[sectorIdx] = 3
-                    delay(35)
+                    delay(25)
                     continue
                 }
             }
 
-            // Skip raw uncarved binary containers in Quick Scan
             if (mode == ScanMode.QUICK && isContainerForCarving) {
                 sectors[sectorIdx] = 0
                 continue
@@ -287,14 +310,16 @@ class DeepScanEngine(
             }
 
             val isHiddenOrTemp = candidate.displayName.startsWith(".") ||
-                candidate.displayName.endsWith(".tmp", ignoreCase = true) ||
-                candidate.displayName.endsWith(".bak", ignoreCase = true) ||
-                candidate.displayName.endsWith(".chk", ignoreCase = true)
+                nameLower.endsWith(".tmp") ||
+                nameLower.endsWith(".bak") ||
+                nameLower.endsWith(".chk") ||
+                !candidate.displayName.contains('.')
 
             val probeBytes = if (mode == ScanMode.QUICK) null else readPayload.fullImageProbe
             val analysis = ForensicFileAnalyzer.analyze(
                 originalFileName = candidate.displayName,
                 sizeBytes = maxOf(candidate.sizeBytes, readPayload.bytesRead),
+                lastModifiedMillis = candidate.lastModified,
                 headerBuffer = readPayload.header,
                 tailBuffer = readPayload.tail,
                 fullImageBytesForProbe = probeBytes,
@@ -302,13 +327,25 @@ class DeepScanEngine(
                 autoRepairExtensions = settings.autoRepairExtensions && mode != ScanMode.QUICK && !candidate.isSystemTrash
             )
 
+            // In Deepest mode, skip unrecognized random extensionless junk files that have no valid binary header
+            if (!candidate.displayName.contains('.') &&
+                analysis.headerScore < 0.8f &&
+                !candidate.isSystemTrash &&
+                !candidate.originTag.startsWith("Shadow")
+            ) {
+                sectors[sectorIdx] = 0
+                continue
+            }
+
             val isDuplicate = settings.flagDuplicates && !seenHashes.add(analysis.sha256Hash)
 
             val originLabel = when {
                 candidate.isSystemTrash -> "System Trash"
                 candidate.originTag.startsWith("Shadow") -> candidate.originTag
+                candidate.pathLabel.contains("LOST.DIR", ignoreCase = true) -> "LOST.DIR Orphan"
                 candidate.displayName.startsWith(".trashed-") -> "Hidden Trash"
                 candidate.displayName.startsWith(".pending-") -> "Pending Cache"
+                !candidate.displayName.contains('.') && analysis.extensionRepaired -> "Orphan Header Fixed"
                 analysis.extensionRepaired -> "Extension Repaired"
                 isHiddenOrTemp -> "Hidden Cache"
                 else -> candidate.originTag
@@ -328,6 +365,10 @@ class DeepScanEngine(
                 magicHex = analysis.magicHex,
                 sizeBytes = maxOf(candidate.sizeBytes, readPayload.bytesRead),
                 lastModified = candidate.lastModified,
+                effectiveDateMillis = analysis.effectiveDateMillis,
+                dateSource = analysis.dateSource,
+                ageBucket = analysis.ageBucket.name,
+                relativeAgeLabel = analysis.relativeAgeLabel,
                 recoveryOrigin = originLabel,
                 integrityScore = analysis.integrityScore,
                 integrityTier = analysis.integrityTier.name,
@@ -356,9 +397,10 @@ class DeepScanEngine(
             if (totalWork <= 25) {
                 delay(
                     when (mode) {
-                        ScanMode.QUICK -> 45L
-                        ScanMode.DEEP -> 70L
-                        ScanMode.ULTRA -> 95L
+                        ScanMode.QUICK -> 40L
+                        ScanMode.DEEP -> 65L
+                        ScanMode.ULTRA -> 85L
+                        ScanMode.DEEPEST -> 95L
                     }
                 )
             }
@@ -374,7 +416,7 @@ class DeepScanEngine(
                 mode = mode,
                 progressFraction = 1f,
                 currentStage = "Scan Complete",
-                currentPath = "${results.size} recoverable items indexed",
+                currentPath = "${results.size} recoverable items across all dates",
                 filesInspected = filesInspected,
                 bytesScanned = bytesScanned,
                 recoverableFound = results.size,
@@ -395,28 +437,103 @@ class DeepScanEngine(
     }
 
     /**
-     * Trick A External Walk: Scans /storage/emulated/0 for hidden directories (/.thumbnails,
-     * /.Trash, cache leftovers, .thumbdata4--* blobs) while skipping restricted Android/data.
+     * Deepest multi-year external storage harvester:
+     * Walks /storage/emulated/0 up to depth 10 (in DEEPEST mode), scanning:
+     * - Historical LOST.DIR & extensionless orphaned media files
+     * - Legacy & modern WhatsApp, Telegram, Snapchat, Instagram, Messenger caches
+     * - .thumbnails, .thumbdata4--*, .Trash, .RecycleBin, hidden dot-directories
      */
-    private fun collectExternalHiddenAndCaches(mode: ScanMode, out: MutableList<ScanCandidate>) {
+    private fun collectExternalHiddenAndHistoricalCaches(
+        mode: ScanMode,
+        addCandidate: (ScanCandidate) -> Unit
+    ) {
         val rootDir = Environment.getExternalStorageDirectory()
         if (!rootDir.exists() || !rootDir.canRead()) return
 
-        val targetExts = setOf("jpg", "jpeg", "png", "webp", "mp4", "pdf", "mp3", "wav", "tmp", "bak", "chk", "bin", "cache")
-        var added = 0
-        val maxExternalItems = if (mode == ScanMode.ULTRA) 350 else 200
+        val isDeepest = mode == ScanMode.DEEPEST
+        val maxDepth = when (mode) {
+            ScanMode.QUICK -> 3
+            ScanMode.DEEP -> 5
+            ScanMode.ULTRA -> 7
+            ScanMode.DEEPEST -> 10
+        }
+        val maxExternalItems = when (mode) {
+            ScanMode.QUICK -> 150
+            ScanMode.DEEP -> 300
+            ScanMode.ULTRA -> 600
+            ScanMode.DEEPEST -> 1_500
+        }
+        val minFileBytes = if (isDeepest) 1_536L else 3_000L
 
+        val targetExts = setOf(
+            "jpg", "jpeg", "png", "webp", "heic", "gif", "bmp",
+            "mp4", "mov", "3gp", "mkv", "avi",
+            "mp3", "wav", "m4a", "ogg", "opus", "flac",
+            "pdf", "zip", "rar", "7z", "txt", "doc", "docx",
+            "tmp", "bak", "chk", "bin", "cache", "dat", "db"
+        )
+        var added = 0
+
+        // Priority historical locations scanned first so multi-year artifacts are never truncated
+        val priorityDirs = listOf(
+            File(rootDir, "LOST.DIR") to "LOST.DIR Orphan",
+            File(rootDir, "DCIM/.thumbnails") to "Gallery Thumbnail Cache",
+            File(rootDir, "Pictures/.thumbnails") to "Pictures Thumbnail Cache",
+            File(rootDir, "WhatsApp/Media/.Shared") to "WhatsApp Legacy Cache",
+            File(rootDir, "WhatsApp/Media/.Statuses") to "WhatsApp Status Cache",
+            File(rootDir, "Android/media/com.whatsapp/WhatsApp/Media") to "WhatsApp Media Archive",
+            File(rootDir, "Android/media/com.whatsapp.w4b/WhatsApp Business/Media") to "WhatsApp Business Archive",
+            File(rootDir, "Telegram") to "Telegram Archive",
+            File(rootDir, ".Trash") to "Hidden Trash",
+            File(rootDir, ".RecycleBin") to "Hidden Recycle Bin"
+        )
+
+        for ((dir, label) in priorityDirs) {
+            if (added >= maxExternalItems) break
+            if (!dir.exists() || !dir.isDirectory || !dir.canRead()) continue
+            try {
+                dir.walkTopDown().maxDepth(if (isDeepest) 6 else 4).forEach { file ->
+                    if (added >= maxExternalItems) return@forEach
+                    if (!file.isFile || !file.canRead() || file.length() < minFileBytes) return@forEach
+                    val nameLower = file.name.lowercase()
+                    val ext = file.extension.lowercase()
+                    val allowExtensionless = isDeepest && !file.name.contains('.') && file.length() <= 25L * 1024 * 1024
+                    if (ext in targetExts || nameLower.contains("thumbdata") || allowExtensionless) {
+                        addCandidate(
+                            ScanCandidate(
+                                displayName = file.name,
+                                pathLabel = file.absolutePath.removePrefix(rootDir.absolutePath),
+                                uriString = Uri.fromFile(file).toString(),
+                                isSafUri = false,
+                                sizeBytes = file.length(),
+                                lastModified = file.lastModified(),
+                                originTag = label,
+                                localFile = file
+                            )
+                        )
+                        added++
+                    }
+                }
+            } catch (_: Exception) {
+                // Skip restricted subdirectory
+            }
+        }
+
+        // Full recursive sweep across external storage (skipping restricted Android/data & Android/obb)
         try {
             rootDir.walkTopDown()
-                .maxDepth(5)
+                .maxDepth(maxDepth)
                 .onEnter { dir ->
-                    val name = dir.name
-                    // Skip restricted Android/data and Android/obb on Android 11+
-                    !(name.equals("Android", ignoreCase = true) && dir.parentFile == rootDir)
+                    val parent = dir.parentFile
+                    val isRestrictedAndroidSub = parent != null &&
+                        parent.name.equals("Android", ignoreCase = true) &&
+                        parent.parentFile == rootDir &&
+                        (dir.name.equals("data", ignoreCase = true) || dir.name.equals("obb", ignoreCase = true))
+                    !isRestrictedAndroidSub
                 }
                 .forEach { file ->
                     if (added >= maxExternalItems) return@forEach
-                    if (!file.isFile || !file.canRead()) return@forEach
+                    if (!file.isFile || !file.canRead() || file.length() < minFileBytes) return@forEach
 
                     val path = file.absolutePath
                     val nameLower = file.name.lowercase()
@@ -427,11 +544,22 @@ class DeepScanEngine(
                         path.contains("cache", ignoreCase = true) ||
                         path.contains("thumbnails", ignoreCase = true) ||
                         path.contains("trash", ignoreCase = true) ||
+                        path.contains("LOST.DIR", ignoreCase = true) ||
                         nameLower.endsWith(".tmp") ||
-                        nameLower.endsWith(".bak")
+                        nameLower.endsWith(".bak") ||
+                        nameLower.endsWith(".chk")
+
+                    val isOldHistoricalArchive = isDeepest &&
+                        (System.currentTimeMillis() - file.lastModified() > 90L * 86_400_000L) &&
+                        ext in targetExts
+
+                    val isOrphanNoExt = isDeepest &&
+                        !file.name.contains('.') &&
+                        isHiddenOrCache &&
+                        file.length() <= 20L * 1024 * 1024
 
                     if (isThumbdataBlob && file.length() > 4_096L) {
-                        out.add(
+                        addCandidate(
                             ScanCandidate(
                                 displayName = file.name,
                                 pathLabel = path.removePrefix(rootDir.absolutePath),
@@ -444,8 +572,8 @@ class DeepScanEngine(
                             )
                         )
                         added++
-                    } else if (isHiddenOrCache && (ext in targetExts || nameLower.startsWith(".trashed-")) && file.length() > 3_000L) {
-                        out.add(
+                    } else if ((isHiddenOrCache && (ext in targetExts || nameLower.startsWith(".trashed-") || isOrphanNoExt)) || isOldHistoricalArchive) {
+                        addCandidate(
                             ScanCandidate(
                                 displayName = file.name,
                                 pathLabel = path.removePrefix(rootDir.absolutePath),
@@ -453,10 +581,10 @@ class DeepScanEngine(
                                 isSafUri = false,
                                 sizeBytes = file.length(),
                                 lastModified = file.lastModified(),
-                                originTag = if (path.contains("thumbnails", ignoreCase = true)) {
-                                    "Thumbnail Cache"
-                                } else {
-                                    "Hidden Cache"
+                                originTag = when {
+                                    path.contains("thumbnails", ignoreCase = true) -> "Thumbnail Cache"
+                                    isOldHistoricalArchive && !isHiddenOrCache -> "Historical Archive"
+                                    else -> "Hidden Cache"
                                 },
                                 localFile = file
                             )
@@ -465,12 +593,13 @@ class DeepScanEngine(
                     }
                 }
         } catch (_: Exception) {
-            // Gracefully handle any unreadable OS directory
+            // Gracefully handle unreadable OS directories
         }
     }
 
     private fun carveCandidateStreaming(
         candidate: ScanCandidate,
+        deepestMode: Boolean,
         isCancelled: () -> Boolean
     ): List<CarvedArtifact> {
         return try {
@@ -479,6 +608,7 @@ class DeepScanEngine(
                 ChunkedBinaryCarver.carveFromFile(
                     blobFile = localFile,
                     outputDir = carvedCacheDir,
+                    deepestMode = deepestMode,
                     isCancelled = isCancelled
                 )
             } else {
@@ -488,6 +618,7 @@ class DeepScanEngine(
                         inputStream = stream,
                         outputDir = carvedCacheDir,
                         prefix = candidate.displayName.substringBeforeLast('.').take(16),
+                        deepestMode = deepestMode,
                         isCancelled = isCancelled
                     )
                 } ?: emptyList()
@@ -512,13 +643,14 @@ class DeepScanEngine(
             return null
         }
 
-        val headerSlice = bytes.copyOfRange(0, minOf(bytes.size, 2048))
+        val headerSlice = bytes.copyOfRange(0, minOf(bytes.size, 4096))
         val tailStart = (bytes.size - 512).coerceAtLeast(0)
         val tailSlice = bytes.copyOfRange(tailStart, bytes.size)
 
         val analysis = ForensicFileAnalyzer.analyze(
             originalFileName = file.name,
             sizeBytes = artifact.sizeBytes,
+            lastModifiedMillis = sourceCandidate.lastModified,
             headerBuffer = headerSlice,
             tailBuffer = tailSlice,
             fullImageBytesForProbe = if (file.length() <= 3_500_000L) bytes else null,
@@ -542,6 +674,10 @@ class DeepScanEngine(
             magicHex = analysis.magicHex,
             sizeBytes = artifact.sizeBytes,
             lastModified = sourceCandidate.lastModified,
+            effectiveDateMillis = analysis.effectiveDateMillis,
+            dateSource = analysis.dateSource,
+            ageBucket = analysis.ageBucket.name,
+            relativeAgeLabel = analysis.relativeAgeLabel,
             recoveryOrigin = "Chunked Stream Carve",
             integrityScore = analysis.integrityScore,
             integrityTier = analysis.integrityTier.name,
@@ -562,7 +698,7 @@ class DeepScanEngine(
     private fun readHeadAndTail(file: File): ByteArray {
         val len = file.length()
         return RandomAccessFile(file, "r").use { raf ->
-            val h = ByteArray(2048)
+            val h = ByteArray(4096)
             val hr = raf.read(h).coerceAtLeast(0)
             raf.seek((len - 512).coerceAtLeast(0))
             val t = ByteArray(512)
@@ -586,10 +722,14 @@ class DeepScanEngine(
                 if (fileLen <= 0L) {
                     return ReadPayload(ByteArray(0), ByteArray(0), null, 0L)
                 }
-                val readFullLimit = if (mode == ScanMode.ULTRA) 2_500_000L else 1_200_000L
+                val readFullLimit = when (mode) {
+                    ScanMode.DEEPEST -> 3_500_000L
+                    ScanMode.ULTRA -> 2_500_000L
+                    else -> 1_200_000L
+                }
                 if (fileLen <= readFullLimit) {
                     val all = localFile.readBytes()
-                    val header = all.copyOfRange(0, minOf(all.size, 4096))
+                    val header = all.copyOfRange(0, minOf(all.size, 8192))
                     val tailStart = (all.size - 1024).coerceAtLeast(0)
                     val tail = all.copyOfRange(tailStart, all.size)
                     ReadPayload(
@@ -600,7 +740,7 @@ class DeepScanEngine(
                     )
                 } else {
                     RandomAccessFile(localFile, "r").use { raf ->
-                        val header = ByteArray(4096)
+                        val header = ByteArray(8192)
                         val hRead = raf.read(header).coerceAtLeast(0)
                         val tailSize = 1024
                         raf.seek((fileLen - tailSize).coerceAtLeast(0))
@@ -617,7 +757,7 @@ class DeepScanEngine(
             } else {
                 val uri = Uri.parse(candidate.uriString)
                 context.contentResolver.openInputStream(uri)?.use { stream ->
-                    val maxRead = if (mode == ScanMode.ULTRA) 2_000_000 else 512_000
+                    val maxRead = if (mode == ScanMode.DEEPEST || mode == ScanMode.ULTRA) 2_500_000 else 512_000
                     val baos = ByteArrayOutputStream()
                     val buf = ByteArray(16_384)
                     var total = 0
@@ -628,13 +768,13 @@ class DeepScanEngine(
                         total += n
                     }
                     val all = baos.toByteArray()
-                    val header = all.copyOfRange(0, minOf(all.size, 4096))
+                    val header = all.copyOfRange(0, minOf(all.size, 8192))
                     val tailStart = (all.size - 1024).coerceAtLeast(0)
                     val tail = all.copyOfRange(tailStart, all.size)
                     ReadPayload(
                         header = header,
                         tail = tail,
-                        fullImageProbe = if (all.size <= 2_000_000) all else null,
+                        fullImageProbe = if (all.size <= 2_500_000) all else null,
                         bytesRead = maxOf(candidate.sizeBytes, all.size.toLong())
                     )
                 } ?: ReadPayload(ByteArray(0), ByteArray(0), null, 0L)
@@ -649,17 +789,18 @@ class DeepScanEngine(
     private fun collectLocalDirectory(
         dir: File,
         originTag: String,
-        out: MutableList<ScanCandidate>,
+        addCandidate: (ScanCandidate) -> Unit,
+        maxDepth: Int = 5,
         depth: Int = 0
     ) {
-        if (depth > 5 || !dir.exists() || !dir.isDirectory) return
+        if (depth > maxDepth || !dir.exists() || !dir.isDirectory) return
         val children = dir.listFiles() ?: return
         for (file in children) {
             if (file.isDirectory) {
                 if (file.name == "Recovo_Restored" || file.name == "recovo_carved") continue
-                collectLocalDirectory(file, originTag, out, depth + 1)
+                collectLocalDirectory(file, originTag, addCandidate, maxDepth, depth + 1)
             } else if (file.isFile) {
-                out.add(
+                addCandidate(
                     ScanCandidate(
                         displayName = file.name,
                         pathLabel = "${dir.name}/${file.name}",
@@ -675,20 +816,23 @@ class DeepScanEngine(
         }
     }
 
-    private fun collectResidualCache(out: MutableList<ScanCandidate>) {
+    private fun collectResidualCache(addCandidate: (ScanCandidate) -> Unit) {
         val extCache = context.externalCacheDir ?: return
         if (!extCache.exists()) return
-        collectLocalDirectory(extCache, "Residual Cache", out, depth = 0)
+        collectLocalDirectory(extCache, "Residual Cache", addCandidate, maxDepth = 4, depth = 0)
     }
 
     private fun collectSafTreeRecursive(
         treeUri: Uri,
         parentDocId: String,
         pathPrefix: String,
-        candidates: MutableList<ScanCandidate>,
+        addCandidate: (ScanCandidate) -> Unit,
+        currentCount: () -> Int,
+        maxItems: Int,
+        maxDepth: Int,
         depth: Int
     ) {
-        if (depth > 4 || candidates.size > 450) return
+        if (depth > maxDepth || currentCount() >= maxItems) return
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -705,7 +849,7 @@ class DeepScanEngine(
             val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
             val modCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
 
-            while (cursor.moveToNext() && candidates.size < 450) {
+            while (cursor.moveToNext() && currentCount() < maxItems) {
                 val docId = if (idCol >= 0) cursor.getString(idCol) else continue
                 val name = if (nameCol >= 0) cursor.getString(nameCol) ?: "unknown" else "unknown"
                 val mime = if (mimeCol >= 0) cursor.getString(mimeCol) ?: "" else ""
@@ -717,12 +861,15 @@ class DeepScanEngine(
                         treeUri = treeUri,
                         parentDocId = docId,
                         pathPrefix = "$pathPrefix/$name",
-                        candidates = candidates,
+                        addCandidate = addCandidate,
+                        currentCount = currentCount,
+                        maxItems = maxItems,
+                        maxDepth = maxDepth,
                         depth = depth + 1
                     )
                 } else {
                     val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-                    candidates.add(
+                    addCandidate(
                         ScanCandidate(
                             displayName = name,
                             pathLabel = "$pathPrefix/$name",
@@ -856,89 +1003,174 @@ class DeepScanEngine(
         }
     }
 
+    /**
+     * Seeds realistic multi-year historical artifacts (spanning days, months, 1-2 years, and 3-4+ years)
+     * with real embedded EXIF timestamps, PDF /CreationDate headers, extensionless LOST.DIR orphans,
+     * and a multi-stream .thumbdata4 blob for immediate Deepest Scan verification.
+     */
     suspend fun seedRecoveryLabSamples(): Int = withContext(Dispatchers.IO) {
         var created = 0
+        val now = System.currentTimeMillis()
+        val dayMs = 86_400_000L
 
-        val sunsetJpeg = createArtisticBitmapBytes(
-            width = 720,
-            height = 480,
-            topColor = Color.rgb(16, 42, 67),
-            bottomColor = Color.rgb(240, 128, 72),
-            accentColor = Color.rgb(255, 214, 102),
-            title = "ALPINE GOLDEN HOUR",
-            format = Bitmap.CompressFormat.JPEG
+        // 1. Multi-year (2022) photo with real injected JPEG APP1 EXIF DateTimeOriginal & stripped extension
+        val alpine2022 = injectExifDateIntoJpeg(
+            jpegBytes = createArtisticBitmapBytes(
+                width = 720,
+                height = 480,
+                topColor = Color.rgb(16, 42, 67),
+                bottomColor = Color.rgb(240, 128, 72),
+                accentColor = Color.rgb(255, 214, 102),
+                title = "ALPINE TRIP · JUL 2022",
+                format = Bitmap.CompressFormat.JPEG
+            ),
+            exifDateString = "2022:07:14 18:32:10"
         )
-        File(labSandboxDir, ".trashed-17340291_sunset_ridge.tmp").writeBytes(sunsetJpeg)
+        File(labSandboxDir, ".trashed-IMG_20220714_alpine_sunset.tmp").apply {
+            writeBytes(alpine2022)
+            setLastModified(now - 1_520L * dayMs)
+        }
         created++
 
+        // 2. Extensionless LOST.DIR orphan from 2023 (no extension at all — recovered via FF D8 FF!)
+        val lostDir = File(labSandboxDir, "LOST.DIR").apply { mkdirs() }
+        val orphan2023 = injectExifDateIntoJpeg(
+            jpegBytes = createArtisticBitmapBytes(
+                width = 640,
+                height = 480,
+                topColor = Color.rgb(18, 52, 62),
+                bottomColor = Color.rgb(42, 168, 146),
+                accentColor = Color.rgb(255, 224, 118),
+                title = "LOST.DIR ORPHAN · 2023",
+                format = Bitmap.CompressFormat.JPEG
+            ),
+            exifDateString = "2023:11:03 09:15:44"
+        )
+        File(lostDir, "1699002944").apply {
+            writeBytes(orphan2023)
+            setLastModified(now - 1_130L * dayMs)
+        }
+        created++
+
+        // 3. 1–2 Years Old PDF document with embedded /CreationDate (D:20250415143000) and stripped .chk ext
+        val pdf2025 = buildRealMinimalPdf(
+            text = "Recovo Historical Archive — Tax & Contract Summary (April 2025)",
+            creationDate = "D:20250415143000"
+        )
+        File(labSandboxDir, "Annual_Tax_Summary_2025.chk").apply {
+            writeBytes(pdf2025)
+            setLastModified(now - 600L * dayMs)
+        }
+        created++
+
+        // 4. Multi-stream .thumbdata4--1967290299.bin blob embedding TWO historical JPEGs (2021 + 2024)
+        val carved2021 = injectExifDateIntoJpeg(
+            jpegBytes = createArtisticBitmapBytes(
+                width = 600,
+                height = 420,
+                topColor = Color.rgb(22, 18, 48),
+                bottomColor = Color.rgb(114, 62, 182),
+                accentColor = Color.rgb(0, 229, 160),
+                title = "THUMBDATA · AUG 2021",
+                format = Bitmap.CompressFormat.JPEG
+            ),
+            exifDateString = "2021:08:22 14:11:05"
+        )
+        val carved2024 = injectExifDateIntoJpeg(
+            jpegBytes = createArtisticBitmapBytes(
+                width = 600,
+                height = 420,
+                topColor = Color.rgb(14, 38, 34),
+                bottomColor = Color.rgb(28, 124, 118),
+                accentColor = Color.rgb(255, 176, 32),
+                title = "THUMBDATA · OCT 2024",
+                format = Bitmap.CompressFormat.JPEG
+            ),
+            exifDateString = "2024:10:08 19:45:22"
+        )
+        val containerStream = ByteArrayOutputStream().apply {
+            write(ByteArray(384) { idx -> ((idx * 37 + 11) and 0x7F).toByte() })
+            write(carved2021)
+            write(ByteArray(512) { idx -> ((idx * 19 + 5) and 0x7F).toByte() })
+            write(carved2024)
+            write(ByteArray(256) { 0x00 })
+        }
+        File(labSandboxDir, ".thumbdata4--1967290299.bin").writeBytes(containerStream.toByteArray())
+        created++
+
+        // 5. Months-ago PNG design mockup (5 months ago)
         val studioPng = createArtisticBitmapBytes(
             width = 640,
             height = 640,
             topColor = Color.rgb(10, 28, 36),
             bottomColor = Color.rgb(0, 168, 120),
             accentColor = Color.rgb(0, 212, 255),
-            title = "PRODUCT ARCHIVE v3",
+            title = "STUDIO MOCKUP · 5MO AGO",
             format = Bitmap.CompressFormat.PNG
         )
-        File(labSandboxDir, ".pending-studio_mockup.png.bak").writeBytes(studioPng)
-        created++
-
-        // .thumbdata4--1967290299 realistic gallery thumbnail cache blob with TWO embedded JPEGs
-        val carvedJpeg1 = createArtisticBitmapBytes(
-            width = 600,
-            height = 420,
-            topColor = Color.rgb(22, 18, 48),
-            bottomColor = Color.rgb(114, 62, 182),
-            accentColor = Color.rgb(0, 229, 160),
-            title = "THUMBDATA CARVE #1",
-            format = Bitmap.CompressFormat.JPEG
-        )
-        val carvedJpeg2 = createArtisticBitmapBytes(
-            width = 600,
-            height = 420,
-            topColor = Color.rgb(14, 38, 34),
-            bottomColor = Color.rgb(28, 124, 118),
-            accentColor = Color.rgb(255, 176, 32),
-            title = "THUMBDATA CARVE #2",
-            format = Bitmap.CompressFormat.JPEG
-        )
-        val containerStream = ByteArrayOutputStream().apply {
-            write(ByteArray(384) { idx -> ((idx * 37 + 11) and 0x7F).toByte() })
-            write(carvedJpeg1)
-            write(ByteArray(512) { idx -> ((idx * 19 + 5) and 0x7F).toByte() })
-            write(carvedJpeg2)
-            write(ByteArray(256) { 0x00 })
+        File(labSandboxDir, ".pending-studio_mockup.png.bak").apply {
+            writeBytes(studioPng)
+            setLastModified(now - 155L * dayMs)
         }
-        File(labSandboxDir, ".thumbdata4--1967290299.bin").writeBytes(containerStream.toByteArray())
         created++
 
-        val pdfBytes = buildRealMinimalPdf("Recovo Offline Forensic Recovery — Quarter 4 Project Notes")
-        File(labSandboxDir, "Q4_Architecture_Notes.chk").writeBytes(pdfBytes)
-        created++
-
+        // 6. Months-ago WAV audio recording (3 months ago)
         val wavBytes = buildRealWavBytes(durationSec = 1.2f, sampleRate = 8000)
-        File(labSandboxDir, ".trashed-voice_memo_04.wav").writeBytes(wavBytes)
+        File(labSandboxDir, ".trashed-voice_memo_sep.wav").apply {
+            writeBytes(wavBytes)
+            setLastModified(now - 95L * dayMs)
+        }
         created++
 
-        val corruptedJpeg = sunsetJpeg.copyOf()
+        // 7. Recent (12 days ago) partially overwritten JPEG sector test
+        val corruptedJpeg = alpine2022.copyOf()
         val zeroStart = (corruptedJpeg.size * 0.58).toInt()
         for (i in zeroStart until corruptedJpeg.size) {
             corruptedJpeg[i] = 0x00
         }
-        File(labSandboxDir, "IMG_2026_overwritten_sector.jpg.bak").writeBytes(corruptedJpeg)
+        File(labSandboxDir, "IMG_overwritten_sector.jpg.bak").apply {
+            writeBytes(corruptedJpeg)
+            setLastModified(now - 12L * dayMs)
+        }
         created++
 
+        // 8. Recent (2 days ago) plain UTF-8 backup note
         val noteContent = """
             # Trip Itinerary & Backup Checklist
             - Flight confirmation: RCV-8492
             - Offline backup verified locally
-            - Camera RAW photos stored in DCIM/Vacation_2026
+            - Camera RAW photos stored in DCIM/Vacation
             - Important receipts scanned to Documents/Receipts
         """.trimIndent().encodeToByteArray()
-        File(labSandboxDir, ".trashed-itinerary_backup.txt").writeBytes(noteContent)
+        File(labSandboxDir, ".trashed-itinerary_backup.txt").apply {
+            writeBytes(noteContent)
+            setLastModified(now - 2L * dayMs)
+        }
         created++
 
         created
+    }
+
+    /**
+     * Inserts a minimal valid JPEG APP1 (FF E1) EXIF ASCII block immediately after SOI (FF D8)
+     * so ForensicMetadataExtractor recovers authentic EXIF timestamps from test artifacts.
+     */
+    private fun injectExifDateIntoJpeg(jpegBytes: ByteArray, exifDateString: String): ByteArray {
+        if (jpegBytes.size < 4 || jpegBytes[0] != 0xFF.toByte() || jpegBytes[1] != 0xD8.toByte()) {
+            return jpegBytes
+        }
+        val payload = ("Exif\u0000\u0000Recovo\u0000$exifDateString\u0000").encodeToByteArray()
+        val segLen = payload.size + 2
+        val out = ByteArrayOutputStream(jpegBytes.size + segLen + 2)
+        out.write(0xFF)
+        out.write(0xD8)
+        out.write(0xFF)
+        out.write(0xE1)
+        out.write((segLen shr 8) and 0xFF)
+        out.write(segLen and 0xFF)
+        out.write(payload)
+        out.write(jpegBytes, 2, jpegBytes.size - 2)
+        return out.toByteArray()
     }
 
     private fun createArtisticBitmapBytes(
@@ -975,19 +1207,19 @@ class DeepScanEngine(
         canvas.drawCircle(width * 0.72f, height * 0.32f, minOf(width, height) * 0.22f, ringPaint)
 
         val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(120, 7, 11, 14)
+            color = Color.argb(135, 7, 11, 14)
         }
         canvas.drawRoundRect(
-            RectF(width * 0.07f, height * 0.68f, width * 0.93f, height * 0.90f),
+            RectF(width * 0.06f, height * 0.68f, width * 0.94f, height * 0.90f),
             24f, 24f, cardPaint
         )
 
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = height * 0.055f
+            textSize = height * 0.052f
             isFakeBoldText = true
         }
-        canvas.drawText(title, width * 0.11f, height * 0.81f, textPaint)
+        canvas.drawText(title, width * 0.10f, height * 0.81f, textPaint)
 
         val baos = ByteArrayOutputStream()
         bitmap.compress(format, 88, baos)
@@ -995,7 +1227,7 @@ class DeepScanEngine(
         return baos.toByteArray()
     }
 
-    private fun buildRealMinimalPdf(text: String): ByteArray {
+    private fun buildRealMinimalPdf(text: String, creationDate: String): ByteArray {
         val safeText = text.replace("(", "[").replace(")", "]")
         val contentStream = "BT /F1 14 Tf 50 740 Td ($safeText) Tj ET"
         val pdf = """
@@ -1018,11 +1250,14 @@ class DeepScanEngine(
             5 0 obj
             << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
             endobj
+            6 0 obj
+            << /CreationDate ($creationDate) /Producer (Recovo Lab) >>
+            endobj
             xref
-            0 6
+            0 7
             0000000000 65535 f 
             trailer
-            << /Size 6 /Root 1 0 R >>
+            << /Size 7 /Root 1 0 R /Info 6 0 R >>
             startxref
             0
             %%EOF

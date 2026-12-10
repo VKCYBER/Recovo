@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.ManageSearch
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Science
@@ -169,7 +170,7 @@ fun ScannerScreen(
             }
         }
 
-        // 4. Scan Algorithm Selector (Quick / Deep / Ultra)
+        // 4. Scan Algorithm Selector (Quick / Deep / Ultra / Deepest)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -200,6 +201,12 @@ fun ScannerScreen(
                         onClick = { onSelectMode(ScanMode.DEEP) },
                         modifier = Modifier.weight(1f)
                     )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     ScanModeOptionCard(
                         mode = ScanMode.ULTRA,
                         icon = Icons.Filled.AutoFixHigh,
@@ -209,9 +216,28 @@ fun ScannerScreen(
                         onClick = { onSelectMode(ScanMode.ULTRA) },
                         modifier = Modifier.weight(1f)
                     )
+                    ScanModeOptionCard(
+                        mode = ScanMode.DEEPEST,
+                        icon = Icons.Filled.ManageSearch,
+                        accent = ext.repairAmber,
+                        selected = selectedMode == ScanMode.DEEPEST,
+                        enabled = !progress.isScanning,
+                        onClick = { onSelectMode(ScanMode.DEEPEST) },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
 
                 // Active algorithm description strip
+                val modePillTextColor = when (selectedMode) {
+                    ScanMode.DEEP -> ext.ultraCyan
+                    ScanMode.DEEPEST -> ext.repairAmber
+                    else -> ext.intactGreen
+                }
+                val modePillBgColor = when (selectedMode) {
+                    ScanMode.DEEP -> ext.ultraCyanContainer
+                    ScanMode.DEEPEST -> ext.repairAmberContainer
+                    else -> ext.intactContainer
+                }
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
@@ -224,8 +250,8 @@ fun ScannerScreen(
                     ) {
                         StatusPill(
                             text = selectedMode.badge,
-                            textColor = if (selectedMode == ScanMode.DEEP) ext.ultraCyan else ext.intactGreen,
-                            bgColor = if (selectedMode == ScanMode.DEEP) ext.ultraCyanContainer else ext.intactContainer
+                            textColor = modePillTextColor,
+                            bgColor = modePillBgColor
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
@@ -432,8 +458,10 @@ fun ScannerScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "${stringResource(R.string.btn_recovery_lab)} & Run Ultra Scan",
-                        color = ext.ultraCyan
+                        text = stringResource(R.string.btn_recovery_lab_deepest),
+                        color = ext.ultraCyan,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

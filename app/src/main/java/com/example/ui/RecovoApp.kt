@@ -298,6 +298,8 @@ fun RecovoApp(viewModel: RecovoViewModel) {
                                 onSearchChange = viewModel::updateSearchQuery,
                                 onSelectCategory = viewModel::selectCategoryFilter,
                                 onSelectIntegrity = viewModel::selectIntegrityFilter,
+                                onSelectTimeRange = viewModel::selectTimeRangeFilter,
+                                onCycleSortOrder = viewModel::cycleSortOrder,
                                 onToggleGridView = viewModel::toggleGridView,
                                 onToggleSelectFile = viewModel::toggleFileSelection,
                                 onSelectAll = viewModel::selectAllFiltered,

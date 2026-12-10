@@ -16,6 +16,7 @@ import com.example.data.local.ScanMode
 import com.example.data.local.ScanSessionEntity
 import com.example.data.repository.RecovoRepository
 import com.example.data.repository.StorageTelemetry
+import com.example.engine.AgeBucket
 import com.example.engine.DeepScanEngine
 import com.example.engine.LiveScanProgress
 import com.example.engine.ShadowBinStatus
@@ -50,10 +51,28 @@ enum class IntegrityFilter(val label: String) {
     DUPLICATES("Duplicates")
 }
 
+enum class TimeRangeFilter(val label: String) {
+    ALL_TIME("All Dates"),
+    LAST_7_DAYS("7 Days"),
+    LAST_30_DAYS("30 Days"),
+    MONTHS_AGO("Months Ago"),
+    ONE_TO_TWO_YEARS("1–2 Years"),
+    MULTI_YEAR("2+ Years Old")
+}
+
+enum class SortOrder(val label: String) {
+    INTEGRITY_DESC("Highest Integrity"),
+    OLDEST_FIRST("Oldest First (Years)"),
+    NEWEST_FIRST("Newest First"),
+    LARGEST_FIRST("Largest First")
+}
+
 data class FilterState(
     val searchQuery: String = "",
     val selectedCategory: MediaCategory? = null,
     val integrityFilter: IntegrityFilter = IntegrityFilter.ALL,
+    val timeRangeFilter: TimeRangeFilter = TimeRangeFilter.ALL_TIME,
+    val sortOrder: SortOrder = SortOrder.INTEGRITY_DESC,
     val isGridView: Boolean = false
 )
 
@@ -74,7 +93,7 @@ class RecovoViewModel(application: Application) : AndroidViewModel(application) 
     private val _selectedTab = MutableStateFlow(RecovoTab.SCANNER)
     val selectedTab: StateFlow<RecovoTab> = _selectedTab.asStateFlow()
 
-    private val _selectedScanMode = MutableStateFlow(ScanMode.ULTRA)
+    private val _selectedScanMode = MutableStateFlow(ScanMode.DEEPEST)
     val selectedScanMode: StateFlow<ScanMode> = _selectedScanMode.asStateFlow()
 
     private val _liveScanProgress = MutableStateFlow(LiveScanProgress())
@@ -137,12 +156,14 @@ class RecovoViewModel(application: Application) : AndroidViewModel(application) 
         allRecoveredFiles,
         _filterState
     ) { files, filter ->
-        files.filter { item ->
+        val filtered = files.filter { item ->
             val matchesQuery = filter.searchQuery.isBlank() ||
                 item.displayName.contains(filter.searchQuery, ignoreCase = true) ||
                 item.detectedFormat.contains(filter.searchQuery, ignoreCase = true) ||
                 item.originalPath.contains(filter.searchQuery, ignoreCase = true) ||
-                item.magicHex.contains(filter.searchQuery, ignoreCase = true)
+                item.magicHex.contains(filter.searchQuery, ignoreCase = true) ||
+                item.dateSource.contains(filter.searchQuery, ignoreCase = true) ||
+                item.relativeAgeLabel.contains(filter.searchQuery, ignoreCase = true)
 
             val matchesCategory = filter.selectedCategory == null ||
                 item.category == filter.selectedCategory.name
@@ -156,7 +177,27 @@ class RecovoViewModel(application: Application) : AndroidViewModel(application) 
                 IntegrityFilter.CARVED -> item.isCarvedStream
                 IntegrityFilter.DUPLICATES -> item.isDuplicate
             }
-            matchesQuery && matchesCategory && matchesIntegrity
+
+            val matchesTime = when (filter.timeRangeFilter) {
+                TimeRangeFilter.ALL_TIME -> true
+                TimeRangeFilter.LAST_7_DAYS -> item.ageBucket == AgeBucket.LAST_7_DAYS.name
+                TimeRangeFilter.LAST_30_DAYS -> item.ageBucket in setOf(AgeBucket.LAST_7_DAYS.name, AgeBucket.LAST_30_DAYS.name)
+                TimeRangeFilter.MONTHS_AGO -> item.ageBucket == AgeBucket.MONTHS_AGO.name
+                TimeRangeFilter.ONE_TO_TWO_YEARS -> item.ageBucket == AgeBucket.ONE_TO_TWO_YEARS.name
+                TimeRangeFilter.MULTI_YEAR -> item.ageBucket == AgeBucket.MULTI_YEAR.name
+            }
+
+            matchesQuery && matchesCategory && matchesIntegrity && matchesTime
+        }
+
+        when (filter.sortOrder) {
+            SortOrder.INTEGRITY_DESC -> filtered.sortedWith(
+                compareByDescending<RecoveredFileEntity> { it.integrityScore }
+                    .thenByDescending { it.effectiveDateMillis }
+            )
+            SortOrder.OLDEST_FIRST -> filtered.sortedBy { it.effectiveDateMillis }
+            SortOrder.NEWEST_FIRST -> filtered.sortedByDescending { it.effectiveDateMillis }
+            SortOrder.LARGEST_FIRST -> filtered.sortedByDescending { it.sizeBytes }
         }
     }.stateIn(
         scope = viewModelScope,
@@ -191,7 +232,7 @@ class RecovoViewModel(application: Application) : AndroidViewModel(application) 
             repository.startShadowMonitoring()
         }
         if (granted && !previouslyGranted) {
-            _snackbarEvents.tryEmit("All Files Access granted · Deep cache, .thumbdata & Shadow Bin unlocked")
+            _snackbarEvents.tryEmit("All Files Access granted · Deepest multi-year cache & LOST.DIR scan unlocked")
         }
     }
 
@@ -312,8 +353,8 @@ class RecovoViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val count = repository.seedRecoveryLabSamples()
             refreshStorageTelemetry()
-            _snackbarEvents.tryEmit("Created $count real binary test artifacts — starting Ultra Scan")
-            _selectedScanMode.value = ScanMode.ULTRA
+            _snackbarEvents.tryEmit("Created $count multi-year test artifacts — starting Deepest Scan")
+            _selectedScanMode.value = ScanMode.DEEPEST
             startScan()
         }
     }
@@ -328,6 +369,18 @@ class RecovoViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectIntegrityFilter(filter: IntegrityFilter) {
         _filterState.update { it.copy(integrityFilter = filter) }
+    }
+
+    fun selectTimeRangeFilter(timeRange: TimeRangeFilter) {
+        _filterState.update { it.copy(timeRangeFilter = timeRange) }
+    }
+
+    fun cycleSortOrder() {
+        _filterState.update { current ->
+            val values = SortOrder.entries
+            val next = values[(values.indexOf(current.sortOrder) + 1) % values.size]
+            current.copy(sortOrder = next)
+        }
     }
 
     fun toggleGridView() {

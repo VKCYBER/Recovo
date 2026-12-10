@@ -23,12 +23,14 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.FindInPage
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.Button
@@ -57,6 +59,7 @@ import com.example.ui.components.RecoveredFileRowCard
 import com.example.ui.theme.RecovoThemeExtras
 import com.example.ui.viewmodel.FilterState
 import com.example.ui.viewmodel.IntegrityFilter
+import com.example.ui.viewmodel.TimeRangeFilter
 
 @Composable
 fun RecoveredFilesScreen(
@@ -66,6 +69,8 @@ fun RecoveredFilesScreen(
     onSearchChange: (String) -> Unit,
     onSelectCategory: (MediaCategory?) -> Unit,
     onSelectIntegrity: (IntegrityFilter) -> Unit,
+    onSelectTimeRange: (TimeRangeFilter) -> Unit,
+    onCycleSortOrder: () -> Unit,
     onToggleGridView: () -> Unit,
     onToggleSelectFile: (Long) -> Unit,
     onSelectAll: () -> Unit,
@@ -161,13 +166,66 @@ fun RecoveredFilesScreen(
                 }
             }
 
-            // Integrity / Carving Filter Row
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(IntegrityFilter.entries) { filter ->
+            // Integrity / Carving Filter Row + Sort Order toggle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = onCycleSortOrder,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("cycle_sort_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Sort,
+                        contentDescription = stringResource(R.string.cd_sort_order),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = filterState.sortOrder.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1
+                    )
+                }
+
+                LazyRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(IntegrityFilter.entries) { filter ->
+                        FilterChip(
+                            selected = filterState.integrityFilter == filter,
+                            onClick = { onSelectIntegrity(filter) },
+                            label = { Text(filter.label) }
+                        )
+                    }
+                }
+            }
+
+            // Historical Date / Multi-Year Age Timeline Filter Row
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                item {
+                    Icon(
+                        imageVector = Icons.Filled.Schedule,
+                        contentDescription = null,
+                        tint = ext.repairAmber,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                items(TimeRangeFilter.entries) { range ->
                     FilterChip(
-                        selected = filterState.integrityFilter == filter,
-                        onClick = { onSelectIntegrity(filter) },
-                        label = { Text(filter.label) }
+                        selected = filterState.timeRangeFilter == range,
+                        onClick = { onSelectTimeRange(range) },
+                        modifier = Modifier.testTag("time_filter_${range.name.lowercase()}"),
+                        label = { Text(range.label) }
                     )
                 }
             }
@@ -282,7 +340,7 @@ fun RecoveredFilesScreen(
                             .height(48.dp)
                             .testTag("empty_go_scanner_button")
                     ) {
-                        Text("Open Ultra Scanner")
+                        Text("Open Deepest Scanner")
                     }
                 }
             }

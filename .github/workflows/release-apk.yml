@@ -44,8 +44,8 @@ jobs:
         run: |
           VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
           VERSION_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')
-          VERSION_NAME="${VERSION_NAME:-1.2.0}"
-          VERSION_CODE="${VERSION_CODE:-3}"
+          VERSION_NAME="${VERSION_NAME:-1.3.0}"
+          VERSION_CODE="${VERSION_CODE:-4}"
 
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             RELEASE_TAG="$REF_NAME"

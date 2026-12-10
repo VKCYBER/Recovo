@@ -12,20 +12,26 @@ enum class ScanMode(
     QUICK(
         displayName = "Quick Scan",
         badge = "PASS 1",
-        description = "Fast directory index, hidden trash & residual file metadata scan",
+        description = "Fast directory index, system trash, shadow bin & recent metadata scan",
         depthLevel = 1
     ),
     DEEP(
         displayName = "Deep Scan",
         badge = "PASS 2",
-        description = "Raw binary magic-byte header verification, entropy & stripped extension repair",
+        description = "Binary magic-byte verification across 20 formats, entropy & extension repair",
         depthLevel = 2
     ),
     ULTRA(
         displayName = "Ultra Scan",
-        badge = "MAX DEEP",
-        description = "Sliding-window embedded media carving & full structural verification",
+        badge = "CARVE",
+        description = "64 KB chunked .thumbdata carving (JPEG/PNG/PDF/WebP) & structural check",
         depthLevel = 3
+    ),
+    DEEPEST(
+        displayName = "Deepest Scan",
+        badge = "ALL-TIME",
+        description = "Maximum-depth multi-year archive walk, LOST.DIR & messaging caches, 7-format carving & EXIF historical date extraction",
+        depthLevel = 4
     )
 }
 
@@ -74,6 +80,10 @@ data class RecoveredFileEntity(
     val magicHex: String,
     val sizeBytes: Long,
     val lastModified: Long,
+    val effectiveDateMillis: Long = lastModified,
+    val dateSource: String = "Filesystem",
+    val ageBucket: String = "LAST_7_DAYS",
+    val relativeAgeLabel: String = "Today",
     val recoveryOrigin: String,
     val integrityScore: Int,
     val integrityTier: String,

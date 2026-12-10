@@ -55,6 +55,8 @@ import com.example.R
 import com.example.data.local.IntegrityTier
 import com.example.data.local.MediaCategory
 import com.example.data.local.RecoveredFileEntity
+import com.example.engine.AgeBucket
+import com.example.engine.ForensicMetadataExtractor
 import com.example.ui.theme.RecovoMonoSmall
 import com.example.ui.theme.RecovoThemeExtras
 import java.io.File
@@ -248,7 +250,7 @@ fun RecoveredFileRowCard(
                 Spacer(modifier = Modifier.height(3.dp))
 
                 Text(
-                    text = "${file.detectedFormat} · ${formatByteSize(file.sizeBytes)}",
+                    text = "${file.detectedFormat} · ${formatByteSize(file.sizeBytes)} · ${ForensicMetadataExtractor.formatHistoricalDate(file.effectiveDateMillis)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -257,10 +259,18 @@ fun RecoveredFileRowCard(
 
                 Spacer(modifier = Modifier.height(5.dp))
 
+                val isMultiYear = file.ageBucket == AgeBucket.ONE_TO_TWO_YEARS.name ||
+                    file.ageBucket == AgeBucket.MULTI_YEAR.name
+
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    StatusPill(
+                        text = file.relativeAgeLabel.uppercase(),
+                        textColor = if (isMultiYear) ext.repairAmber else ext.ultraCyan,
+                        bgColor = if (isMultiYear) ext.repairAmberContainer else ext.ultraCyanContainer
+                    )
                     StatusPill(
                         text = file.recoveryOrigin.uppercase(),
                         textColor = if (file.isCarvedStream) ext.ultraCyan else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -374,9 +384,19 @@ fun RecoveredFileGridCard(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "${formatByteSize(file.sizeBytes)} · ${file.recoveryOrigin}",
+                text = "${formatByteSize(file.sizeBytes)} · ${file.relativeAgeLabel}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = ForensicMetadataExtractor.formatHistoricalDate(file.effectiveDateMillis),
+                style = RecovoMonoSmall,
+                color = if (
+                    file.ageBucket == AgeBucket.ONE_TO_TWO_YEARS.name ||
+                    file.ageBucket == AgeBucket.MULTI_YEAR.name
+                ) ext.repairAmber else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Terminal
@@ -46,6 +47,8 @@ import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.local.MediaCategory
 import com.example.data.local.RecoveredFileEntity
+import com.example.engine.AgeBucket
+import com.example.engine.ForensicMetadataExtractor
 import com.example.ui.theme.RecovoMonoMedium
 import com.example.ui.theme.RecovoMonoSmall
 import com.example.ui.theme.RecovoThemeExtras
@@ -218,6 +221,48 @@ fun FileForensicSheet(
                         label = "SIZE",
                         value = formatByteSize(file.sizeBytes),
                         modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Historical Date & Provenance Row
+                val isHistoric = file.ageBucket == AgeBucket.ONE_TO_TWO_YEARS.name ||
+                    file.ageBucket == AgeBucket.MULTI_YEAR.name
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.History,
+                        contentDescription = null,
+                        tint = if (isHistoric) ext.repairAmber else ext.ultraCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${ForensicMetadataExtractor.formatHistoricalDate(file.effectiveDateMillis)} · ${file.relativeAgeLabel}",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = stringResource(R.string.sheet_historical_timeline),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    StatusPill(
+                        text = file.dateSource.uppercase(),
+                        textColor = if (isHistoric) ext.repairAmber else ext.ultraCyan,
+                        bgColor = if (isHistoric) ext.repairAmberContainer else ext.ultraCyanContainer
                     )
                 }
 

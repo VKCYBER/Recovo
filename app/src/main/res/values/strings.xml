@@ -19,11 +19,14 @@
     <string name="mode_deep_desc">Binary magic-byte &amp; header repair</string>
     <string name="mode_ultra_title">Ultra Scan</string>
     <string name="mode_ultra_desc">Stream carving &amp; full integrity scan</string>
+    <string name="mode_deepest_title">Deepest Scan</string>
+    <string name="mode_deepest_desc">All-time multi-year archive, LOST.DIR &amp; EXIF date recovery</string>
     <string name="btn_start_scan">Start %1$s</string>
     <string name="btn_stop_scan">Stop Scan</string>
     <string name="btn_mount_folder">Mount Folder</string>
     <string name="btn_import_shield">Protect Media</string>
     <string name="btn_recovery_lab">Seed Test Files</string>
+    <string name="btn_recovery_lab_deepest">Seed Multi-Year Test Files &amp; Run Deepest Scan</string>
     <string name="scan_targets_title">Scan Targets</string>
     <string name="scan_targets_desc">Mount any device folder via Android Storage Access Framework or scan local partitions</string>
     <string name="partition_local_cache">App Storage &amp; Residual Cache</string>
@@ -40,6 +43,7 @@
 
     <!-- Forensic Sheet -->
     <string name="sheet_forensic_analysis">Forensic Integrity Analysis</string>
+    <string name="sheet_historical_timeline">Recovered Historical Timestamp</string>
     <string name="sheet_hex_header">Binary Header Inspector (First 64 Bytes)</string>
     <string name="sheet_restore_vault">Restore to Vault</string>
     <string name="sheet_export_saf">Export to Folder</string>
@@ -74,4 +78,5 @@
     <string name="cd_share_file">Share restored file</string>
     <string name="cd_delete_vault_item">Remove item from vault</string>
     <string name="cd_clear_search">Clear search query</string>
+    <string name="cd_sort_order">Change file sort order</string>
 </resources>
