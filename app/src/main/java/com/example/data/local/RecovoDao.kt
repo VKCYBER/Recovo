@@ -34,6 +34,20 @@ interface RecovoDao {
     )
     suspend fun markAsRestored(id: Long, restoredPath: String, restoredAt: Long)
 
+    @Query(
+        "UPDATE recovered_files SET isRestored = 1, restoredFilePath = :restoredPath, restoredAt = :restoredAt, " +
+            "integrityScore = :newScore, integrityTier = :newTier, trailerValid = 1, canBinaryRepair = 0, " +
+            "forensicSummary = :newSummary WHERE id = :id"
+    )
+    suspend fun markRepairedAndRestored(
+        id: Long,
+        restoredPath: String,
+        restoredAt: Long,
+        newScore: Int,
+        newTier: String,
+        newSummary: String
+    )
+
     @Query("DELETE FROM recovered_files WHERE id = :id")
     suspend fun deleteRecoveredFile(id: Long)
 

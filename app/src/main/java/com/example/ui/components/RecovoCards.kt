@@ -267,16 +267,22 @@ fun RecoveredFileRowCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     StatusPill(
+                        text = file.sourceApp.uppercase(),
+                        textColor = ext.intactGreen,
+                        bgColor = ext.intactContainer
+                    )
+                    StatusPill(
                         text = file.relativeAgeLabel.uppercase(),
                         textColor = if (isMultiYear) ext.repairAmber else ext.ultraCyan,
                         bgColor = if (isMultiYear) ext.repairAmberContainer else ext.ultraCyanContainer
                     )
-                    StatusPill(
-                        text = file.recoveryOrigin.uppercase(),
-                        textColor = if (file.isCarvedStream) ext.ultraCyan else MaterialTheme.colorScheme.onSurfaceVariant,
-                        bgColor = if (file.isCarvedStream) ext.ultraCyanContainer else MaterialTheme.colorScheme.surfaceContainerHigh
-                    )
-                    if (file.extensionRepaired) {
+                    if (file.canBinaryRepair && !file.isRestored) {
+                        StatusPill(
+                            text = "REPAIRABLE",
+                            textColor = ext.repairAmber,
+                            bgColor = ext.repairAmberContainer
+                        )
+                    } else if (file.extensionRepaired) {
                         StatusPill(
                             text = "EXT FIXED",
                             textColor = ext.repairAmber,

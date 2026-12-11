@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import com.example.data.local.MediaCategory
 import com.example.data.local.MountedFolderEntity
 import com.example.data.local.RecovoSettings
 import com.example.data.local.RecoveredFileEntity
@@ -58,6 +59,20 @@ data class ScanCandidate(
     val trashExpiresAt: Long? = null
 )
 
+data class ScanFilterConfig(
+    val targetMediaFocus: MediaCategory? = null,
+    val minFileSizeBytes: Long = 1_024L,
+    val targetedSource: DiscoveredSource? = null
+)
+
+data class RepairedRestoreResult(
+    val restoredFile: File,
+    val report: BinaryRepairReport,
+    val updatedScore: Int,
+    val updatedTier: String,
+    val updatedSummary: String
+)
+
 data class DeepScanSummary(
     val files: List<RecoveredFileEntity>,
     val targetsScanned: Int,
@@ -91,11 +106,20 @@ class DeepScanEngine(
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()
     }
 
+    fun discoverSources(): List<DiscoveredSource> {
+        return StorageSourceScanner.discoverSources(
+            context = context,
+            shadowRecycleBin = shadowRecycleBin,
+            hasAllFilesAccess = hasAllFilesAccess()
+        )
+    }
+
     suspend fun runScan(
         mode: ScanMode,
         mountedFolders: List<MountedFolderEntity>,
         settings: RecovoSettings,
         sessionId: Long,
+        scanFilter: ScanFilterConfig = ScanFilterConfig(),
         onProgress: (LiveScanProgress) -> Unit
     ): DeepScanSummary = withContext(Dispatchers.IO) {
         val sectors = MutableList(64) { 0 }
@@ -105,6 +129,7 @@ class DeepScanEngine(
         var targetsScanned = 1
         var systemTrashFound = 0
         val isDeepest = mode == ScanMode.DEEPEST
+        val targetSource = scanFilter.targetedSource
 
         fun addUniqueCandidate(c: ScanCandidate) {
             val key = c.localFile?.absolutePath ?: c.uriString
@@ -118,111 +143,179 @@ class DeepScanEngine(
                 isScanning = true,
                 mode = mode,
                 progressFraction = 0.04f,
-                currentStage = if (isDeepest) {
-                    "Deepest Pass · Mapping multi-year archives, LOST.DIR, caches & trash…"
-                } else {
-                    "Enumerating trash, shadow bin, caches & mounted folders…"
+                currentStage = when {
+                    targetSource != null -> "Targeted Source Scan · Crawling ${targetSource.name}…"
+                    isDeepest -> "Deepest Pass · Mapping multi-year archives, SD volumes, LOST.DIR & trash…"
+                    else -> "Enumerating trash, shadow bin, caches & mounted folders…"
                 },
-                currentPath = "/storage/local_partitions",
+                currentPath = targetSource?.pathDisplay ?: "/storage/local_partitions",
                 sectorStates = sectors.toList()
             )
         )
 
-        // TRICK C: Android 11+ Native MediaStore System Trash Query
-        if (MediaStoreTrashScanner.isSupported()) {
-            val trashedItems = MediaStoreTrashScanner.queryTrashedMedia(context)
-            for (trash in trashedItems) {
+        if (targetSource != null) {
+            // Laser-focused deep scan on the exact user-selected DiscoveredSource
+            when {
+                targetSource.isSystemTrash && MediaStoreTrashScanner.isSupported() -> {
+                    val trashedItems = MediaStoreTrashScanner.queryTrashedMedia(context)
+                    for (trash in trashedItems) {
+                        addUniqueCandidate(
+                            ScanCandidate(
+                                displayName = trash.displayName,
+                                pathLabel = trash.relativePath,
+                                uriString = trash.contentUri.toString(),
+                                isSafUri = true,
+                                sizeBytes = trash.sizeBytes,
+                                lastModified = trash.dateModifiedMillis,
+                                originTag = "System Trash",
+                                localFile = null,
+                                isSystemTrash = true,
+                                trashExpiresAt = trash.dateExpiresMillis
+                            )
+                        )
+                    }
+                    systemTrashFound = trashedItems.size
+                }
+                targetSource.id == "shadow_bin" -> {
+                    val shadowEntries = shadowRecycleBin.listShadowEntries()
+                    for (entry in shadowEntries) {
+                        addUniqueCandidate(
+                            ScanCandidate(
+                                displayName = entry.originalName,
+                                pathLabel = entry.originalPath,
+                                uriString = Uri.fromFile(entry.shadowFile).toString(),
+                                isSafUri = false,
+                                sizeBytes = entry.shadowFile.length(),
+                                lastModified = entry.shadowFile.lastModified(),
+                                originTag = if (entry.originalDeleted) "Shadow Bin · Deleted" else "Shadow Recycle Bin",
+                                localFile = entry.shadowFile
+                            )
+                        )
+                    }
+                }
+                targetSource.id == "local_lab_shield" -> {
+                    collectLocalDirectory(labSandboxDir, "Local Recovery Lab", ::addUniqueCandidate, maxDepth = 10)
+                    collectLocalDirectory(recycleShieldDir, "Recycle Shield", ::addUniqueCandidate, maxDepth = 10)
+                }
+                targetSource.directory != null -> {
+                    collectTargetedDirectoryDeep(
+                        rootDir = targetSource.directory,
+                        originLabel = targetSource.name,
+                        maxDepth = if (isDeepest) 12 else 8,
+                        maxItems = if (isDeepest) 2_000 else 800,
+                        addCandidate = ::addUniqueCandidate
+                    )
+                }
+            }
+        } else {
+            // TRICK C: Android 11+ Native MediaStore System Trash Query
+            if (MediaStoreTrashScanner.isSupported()) {
+                val trashedItems = MediaStoreTrashScanner.queryTrashedMedia(context)
+                for (trash in trashedItems) {
+                    addUniqueCandidate(
+                        ScanCandidate(
+                            displayName = trash.displayName,
+                            pathLabel = trash.relativePath,
+                            uriString = trash.contentUri.toString(),
+                            isSafUri = true,
+                            sizeBytes = trash.sizeBytes,
+                            lastModified = trash.dateModifiedMillis,
+                            originTag = "System Trash",
+                            localFile = null,
+                            isSystemTrash = true,
+                            trashExpiresAt = trash.dateExpiresMillis
+                        )
+                    )
+                }
+                systemTrashFound = trashedItems.size
+                if (trashedItems.isNotEmpty()) targetsScanned++
+            }
+
+            // TRICK B: Preventative Shadow Recycle Bin backups (FileObserver snapshots)
+            val shadowEntries = shadowRecycleBin.listShadowEntries()
+            for (entry in shadowEntries) {
                 addUniqueCandidate(
                     ScanCandidate(
-                        displayName = trash.displayName,
-                        pathLabel = trash.relativePath,
-                        uriString = trash.contentUri.toString(),
-                        isSafUri = true,
-                        sizeBytes = trash.sizeBytes,
-                        lastModified = trash.dateModifiedMillis,
-                        originTag = "System Trash",
-                        localFile = null,
-                        isSystemTrash = true,
-                        trashExpiresAt = trash.dateExpiresMillis
+                        displayName = entry.originalName,
+                        pathLabel = entry.originalPath,
+                        uriString = Uri.fromFile(entry.shadowFile).toString(),
+                        isSafUri = false,
+                        sizeBytes = entry.shadowFile.length(),
+                        lastModified = entry.shadowFile.lastModified(),
+                        originTag = if (entry.originalDeleted) "Shadow Bin · Deleted" else "Shadow Recycle Bin",
+                        localFile = entry.shadowFile
                     )
                 )
             }
-            systemTrashFound = trashedItems.size
-            if (trashedItems.isNotEmpty()) targetsScanned++
-        }
+            if (shadowEntries.isNotEmpty()) targetsScanned++
 
-        // TRICK B: Preventative Shadow Recycle Bin backups (FileObserver snapshots)
-        val shadowEntries = shadowRecycleBin.listShadowEntries()
-        for (entry in shadowEntries) {
-            addUniqueCandidate(
-                ScanCandidate(
-                    displayName = entry.originalName,
-                    pathLabel = entry.originalPath,
-                    uriString = Uri.fromFile(entry.shadowFile).toString(),
-                    isSafUri = false,
-                    sizeBytes = entry.shadowFile.length(),
-                    lastModified = entry.shadowFile.lastModified(),
-                    originTag = if (entry.originalDeleted) "Shadow Bin · Deleted" else "Shadow Recycle Bin",
-                    localFile = entry.shadowFile
+            // TRICK A (External + Removable SD/OTG Volumes): Deep multi-year crawl
+            if (hasAllFilesAccess()) {
+                onProgress(
+                    LiveScanProgress(
+                        isScanning = true,
+                        mode = mode,
+                        progressFraction = 0.08f,
+                        currentStage = if (isDeepest) {
+                            "Deepest Walk · Scanning SD cards, LOST.DIR, WhatsApp/Telegram & .thumbdata…"
+                        } else {
+                            "Scanning external .thumbnails, .thumbdata & hidden caches…"
+                        },
+                        currentPath = Environment.getExternalStorageDirectory().absolutePath,
+                        systemTrashFound = systemTrashFound,
+                        sectorStates = sectors.toList()
+                    )
                 )
-            )
-        }
-        if (shadowEntries.isNotEmpty()) targetsScanned++
-
-        // TRICK A (External): When Android 11+ All Files Access is granted, perform deep
-        // multi-year archive walk across hidden folders, .thumbnails, .thumbdata*, LOST.DIR,
-        // and legacy messaging caches (WhatsApp, Telegram, Messenger, Download, DCIM)
-        if (hasAllFilesAccess()) {
-            onProgress(
-                LiveScanProgress(
-                    isScanning = true,
-                    mode = mode,
-                    progressFraction = 0.08f,
-                    currentStage = if (isDeepest) {
-                        "Deepest Walk · Scanning LOST.DIR, WhatsApp/Telegram caches & .thumbdata…"
-                    } else {
-                        "Scanning external .thumbnails, .thumbdata & hidden caches…"
-                    },
-                    currentPath = Environment.getExternalStorageDirectory().absolutePath,
-                    systemTrashFound = systemTrashFound,
-                    sectorStates = sectors.toList()
-                )
-            )
-            collectExternalHiddenAndHistoricalCaches(mode, ::addUniqueCandidate)
-            targetsScanned++
-        }
-
-        // Local app partitions (RecoveryLab, RecycleShield, residual cache)
-        collectLocalDirectory(labSandboxDir, "Local Recovery Lab", ::addUniqueCandidate, maxDepth = if (isDeepest) 8 else 5)
-        collectLocalDirectory(recycleShieldDir, "Recycle Shield", ::addUniqueCandidate, maxDepth = if (isDeepest) 8 else 5)
-        collectResidualCache(::addUniqueCandidate)
-
-        // User-mounted Android Storage Access Framework folders
-        val safMaxDepth = if (isDeepest) 8 else 4
-        val safMaxItems = if (isDeepest) 1_000 else 450
-        for (folder in mountedFolders) {
-            coroutineContext.ensureActive()
-            val treeUri = Uri.parse(folder.treeUri)
-            val beforeCount = candidates.size
-            try {
-                val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
-                collectSafTreeRecursive(
-                    treeUri = treeUri,
-                    parentDocId = rootDocId,
-                    pathPrefix = folder.displayName,
-                    addCandidate = ::addUniqueCandidate,
-                    currentCount = { candidates.size },
-                    maxItems = safMaxItems,
-                    maxDepth = safMaxDepth,
-                    depth = 0
-                )
+                collectExternalHiddenAndHistoricalCaches(mode, ::addUniqueCandidate)
                 targetsScanned++
-            } catch (_: SecurityException) {
-                // Skip revoked tree safely
-            } catch (_: Exception) {
-                // Skip unreadable tree safely
+
+                // Also sweep mounted removable MicroSD / USB OTG volumes
+                val primaryRoot = Environment.getExternalStorageDirectory()
+                val removableVolumes = StorageSourceScanner.detectRemovableStorageRoots(context, primaryRoot)
+                for (vol in removableVolumes) {
+                    collectTargetedDirectoryDeep(
+                        rootDir = vol,
+                        originLabel = "SD Card (${vol.name})",
+                        maxDepth = if (isDeepest) 8 else 5,
+                        maxItems = if (isDeepest) 600 else 250,
+                        addCandidate = ::addUniqueCandidate
+                    )
+                    targetsScanned++
+                }
             }
-            folderCounts[folder.treeUri] = candidates.size - beforeCount
+
+            // Local app partitions (RecoveryLab, RecycleShield, residual cache)
+            collectLocalDirectory(labSandboxDir, "Local Recovery Lab", ::addUniqueCandidate, maxDepth = if (isDeepest) 8 else 5)
+            collectLocalDirectory(recycleShieldDir, "Recycle Shield", ::addUniqueCandidate, maxDepth = if (isDeepest) 8 else 5)
+            collectResidualCache(::addUniqueCandidate)
+
+            // User-mounted Android Storage Access Framework folders
+            val safMaxDepth = if (isDeepest) 8 else 4
+            val safMaxItems = if (isDeepest) 1_000 else 450
+            for (folder in mountedFolders) {
+                coroutineContext.ensureActive()
+                val treeUri = Uri.parse(folder.treeUri)
+                val beforeCount = candidates.size
+                try {
+                    val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+                    collectSafTreeRecursive(
+                        treeUri = treeUri,
+                        parentDocId = rootDocId,
+                        pathPrefix = folder.displayName,
+                        addCandidate = ::addUniqueCandidate,
+                        currentCount = { candidates.size },
+                        maxItems = safMaxItems,
+                        maxDepth = safMaxDepth,
+                        depth = 0
+                    )
+                    targetsScanned++
+                } catch (_: SecurityException) {
+                    // Skip revoked tree safely
+                } catch (_: Exception) {
+                    // Skip unreadable tree safely
+                }
+                folderCounts[folder.treeUri] = candidates.size - beforeCount
+            }
         }
 
         val results = mutableListOf<RecoveredFileEntity>()
@@ -271,7 +364,14 @@ class DeepScanEngine(
             val isContainerForCarving = nameLower.endsWith(".bin") ||
                 nameLower.contains("thumbdata") ||
                 nameLower.endsWith(".cache") ||
-                (isDeepest && (nameLower.endsWith(".db") || nameLower.endsWith(".dat") || nameLower.endsWith(".exo")))
+                nameLower.endsWith(".vcache") ||
+                (isDeepest && (
+                    nameLower.endsWith(".db") ||
+                        nameLower.endsWith(".sqlite") ||
+                        nameLower.endsWith(".dat") ||
+                        nameLower.endsWith(".exo") ||
+                        (nameLower == ".nomedia" && candidate.sizeBytes >= 2_048L)
+                    ))
 
             if (shouldCarve && isContainerForCarving) {
                 val carvedArtifacts = carveCandidateStreaming(candidate, deepestMode = isDeepest) { !coroutineContext.isActive }
@@ -286,8 +386,13 @@ class DeepScanEngine(
                             settings = settings,
                             seenHashes = seenHashes
                         )?.let { entity ->
-                            results.add(entity)
-                            carvedCount++
+                            val matchesFocus = scanFilter.targetMediaFocus == null ||
+                                entity.category == scanFilter.targetMediaFocus.name
+                            val matchesMinSize = entity.sizeBytes >= scanFilter.minFileSizeBytes
+                            if (matchesFocus && matchesMinSize) {
+                                results.add(entity)
+                                carvedCount++
+                            }
                         }
                     }
                     sectors[sectorIdx] = 3
@@ -297,6 +402,11 @@ class DeepScanEngine(
             }
 
             if (mode == ScanMode.QUICK && isContainerForCarving) {
+                sectors[sectorIdx] = 0
+                continue
+            }
+
+            if (candidate.sizeBytes in 1 until scanFilter.minFileSizeBytes && !candidate.isSystemTrash) {
                 sectors[sectorIdx] = 0
                 continue
             }
@@ -318,16 +428,25 @@ class DeepScanEngine(
             val probeBytes = if (mode == ScanMode.QUICK) null else readPayload.fullImageProbe
             val analysis = ForensicFileAnalyzer.analyze(
                 originalFileName = candidate.displayName,
+                originalPath = candidate.pathLabel,
+                originTag = candidate.originTag,
                 sizeBytes = maxOf(candidate.sizeBytes, readPayload.bytesRead),
                 lastModifiedMillis = candidate.lastModified,
                 headerBuffer = readPayload.header,
                 tailBuffer = readPayload.tail,
                 fullImageBytesForProbe = probeBytes,
                 isCarvedStream = false,
+                isSystemTrash = candidate.isSystemTrash,
                 autoRepairExtensions = settings.autoRepairExtensions && mode != ScanMode.QUICK && !candidate.isSystemTrash
             )
 
-            // In Deepest mode, skip unrecognized random extensionless junk files that have no valid binary header
+            // Apply optional pre-scan Media Focus filter
+            if (scanFilter.targetMediaFocus != null && analysis.detectedCategory != scanFilter.targetMediaFocus) {
+                sectors[sectorIdx] = 0
+                continue
+            }
+
+            // Skip unrecognized random extensionless junk files that have no valid binary header
             if (!candidate.displayName.contains('.') &&
                 analysis.headerScore < 0.8f &&
                 !candidate.isSystemTrash &&
@@ -342,6 +461,7 @@ class DeepScanEngine(
             val originLabel = when {
                 candidate.isSystemTrash -> "System Trash"
                 candidate.originTag.startsWith("Shadow") -> candidate.originTag
+                analysis.headerOffsetBytes > 0 -> "Header Offset +${analysis.headerOffsetBytes}B"
                 candidate.pathLabel.contains("LOST.DIR", ignoreCase = true) -> "LOST.DIR Orphan"
                 candidate.displayName.startsWith(".trashed-") -> "Hidden Trash"
                 candidate.displayName.startsWith(".pending-") -> "Pending Cache"
@@ -370,6 +490,11 @@ class DeepScanEngine(
                 ageBucket = analysis.ageBucket.name,
                 relativeAgeLabel = analysis.relativeAgeLabel,
                 recoveryOrigin = originLabel,
+                sourceApp = analysis.sourceApp,
+                cameraDevice = analysis.cameraDevice,
+                recoveryMethod = analysis.recoveryMethod,
+                containerOffsetHex = if (analysis.headerOffsetBytes > 0) String.format("0x%X", analysis.headerOffsetBytes) else null,
+                canBinaryRepair = analysis.canBinaryRepair,
                 integrityScore = analysis.integrityScore,
                 integrityTier = analysis.integrityTier.name,
                 forensicSummary = analysis.forensicSummary,
@@ -628,6 +753,45 @@ class DeepScanEngine(
         }
     }
 
+    private fun collectTargetedDirectoryDeep(
+        rootDir: File,
+        originLabel: String,
+        maxDepth: Int,
+        maxItems: Int,
+        addCandidate: (ScanCandidate) -> Unit
+    ) {
+        if (!rootDir.exists() || !rootDir.isDirectory || !rootDir.canRead()) return
+        var added = 0
+        try {
+            rootDir.walkTopDown()
+                .maxDepth(maxDepth)
+                .onEnter { dir ->
+                    val name = dir.name
+                    name != "Recovo_Restored" && name != "recovo_carved"
+                }
+                .forEach { file ->
+                    if (added >= maxItems) return@forEach
+                    if (!file.isFile || !file.canRead() || file.length() < 1_024L) return@forEach
+                    val rel = file.absolutePath.removePrefix(rootDir.absolutePath).ifBlank { "/${file.name}" }
+                    addCandidate(
+                        ScanCandidate(
+                            displayName = file.name,
+                            pathLabel = "${rootDir.name}$rel",
+                            uriString = Uri.fromFile(file).toString(),
+                            isSafUri = false,
+                            sizeBytes = file.length(),
+                            lastModified = file.lastModified(),
+                            originTag = originLabel,
+                            localFile = file
+                        )
+                    )
+                    added++
+                }
+        } catch (_: Exception) {
+            // Skip restricted directory safely
+        }
+    }
+
     private fun analyzeCarvedArtifact(
         artifact: CarvedArtifact,
         sourceCandidate: ScanCandidate,
@@ -643,18 +807,22 @@ class DeepScanEngine(
             return null
         }
 
-        val headerSlice = bytes.copyOfRange(0, minOf(bytes.size, 4096))
-        val tailStart = (bytes.size - 512).coerceAtLeast(0)
+        val headerSlice = bytes.copyOfRange(0, minOf(bytes.size, 8192))
+        val tailStart = (bytes.size - 1024).coerceAtLeast(0)
         val tailSlice = bytes.copyOfRange(tailStart, bytes.size)
+        val offsetHex = "0x${String.format("%X", artifact.byteOffset)}"
 
         val analysis = ForensicFileAnalyzer.analyze(
             originalFileName = file.name,
+            originalPath = "${sourceCandidate.pathLabel} @ offset $offsetHex",
+            originTag = sourceCandidate.originTag,
             sizeBytes = artifact.sizeBytes,
             lastModifiedMillis = sourceCandidate.lastModified,
             headerBuffer = headerSlice,
             tailBuffer = tailSlice,
             fullImageBytesForProbe = if (file.length() <= 3_500_000L) bytes else null,
             isCarvedStream = true,
+            isSystemTrash = false,
             autoRepairExtensions = settings.autoRepairExtensions
         )
 
@@ -663,7 +831,7 @@ class DeepScanEngine(
         return RecoveredFileEntity(
             sessionId = sessionId,
             displayName = analysis.suggestedFileName,
-            originalPath = "${sourceCandidate.pathLabel} @ offset 0x${String.format("%X", artifact.byteOffset)}",
+            originalPath = "${sourceCandidate.pathLabel} @ offset $offsetHex",
             sourceUri = Uri.fromFile(file).toString(),
             isSafUri = false,
             isCarvedStream = true,
@@ -678,7 +846,12 @@ class DeepScanEngine(
             dateSource = analysis.dateSource,
             ageBucket = analysis.ageBucket.name,
             relativeAgeLabel = analysis.relativeAgeLabel,
-            recoveryOrigin = "Chunked Stream Carve",
+            recoveryOrigin = analysis.recoveryMethod,
+            sourceApp = analysis.sourceApp,
+            cameraDevice = analysis.cameraDevice,
+            recoveryMethod = analysis.recoveryMethod,
+            containerOffsetHex = offsetHex,
+            canBinaryRepair = analysis.canBinaryRepair,
             integrityScore = analysis.integrityScore,
             integrityTier = analysis.integrityTier.name,
             forensicSummary = analysis.forensicSummary,
@@ -886,7 +1059,13 @@ class DeepScanEngine(
         }
     }
 
-    suspend fun restoreToVault(item: RecoveredFileEntity): File = withContext(Dispatchers.IO) {
+    suspend fun restoreToVault(
+        item: RecoveredFileEntity,
+        autoRepairClipped: Boolean = false
+    ): File = withContext(Dispatchers.IO) {
+        if (autoRepairClipped && item.canBinaryRepair) {
+            return@withContext repairAndRestoreToVault(item).restoredFile
+        }
         val categoryDir = File(restoredVaultRoot, item.category.lowercase()).apply { mkdirs() }
         val safeName = item.displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
         var destFile = File(categoryDir, safeName)
@@ -921,6 +1100,73 @@ class DeepScanEngine(
             }
         }
         destFile
+    }
+
+    /**
+     * Reads raw bytes of a corrupted/shifted/clipped media file, applies BinaryMediaRepairer
+     * (Header Offset Sync + zero-sector trimming + JPEG/PNG/PDF trailer synthesis), writes
+     * the repaired file to the Offline Vault, and re-scores its forensic integrity.
+     */
+    suspend fun repairAndRestoreToVault(item: RecoveredFileEntity): RepairedRestoreResult = withContext(Dispatchers.IO) {
+        val rawBytes = readAllBytesForItem(item) ?: error("Unable to read source bytes for binary repair")
+        val report = BinaryMediaRepairer.repairMediaBytes(rawBytes, item.displayName)
+
+        val categoryDir = File(restoredVaultRoot, item.category.lowercase()).apply { mkdirs() }
+        val baseSafe = item.displayName
+            .substringBeforeLast('.', item.displayName)
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val ext = report.outputExtension.ifBlank { item.displayName.substringAfterLast('.', "bin") }
+        val destFile = File(categoryDir, "${baseSafe}_repaired_${System.currentTimeMillis() % 10000}.$ext")
+        destFile.writeBytes(report.repairedBytes)
+
+        val repairedBytes = report.repairedBytes
+        val header = repairedBytes.copyOfRange(0, minOf(repairedBytes.size, 8192))
+        val tail = repairedBytes.copyOfRange((repairedBytes.size - 1024).coerceAtLeast(0), repairedBytes.size)
+        val recheck = ForensicFileAnalyzer.analyze(
+            originalFileName = destFile.name,
+            originalPath = item.originalPath,
+            originTag = item.recoveryOrigin,
+            sizeBytes = repairedBytes.size.toLong(),
+            lastModifiedMillis = item.effectiveDateMillis,
+            headerBuffer = header,
+            tailBuffer = tail,
+            fullImageBytesForProbe = if (repairedBytes.size <= 3_500_000) repairedBytes else null,
+            isCarvedStream = item.isCarvedStream,
+            autoRepairExtensions = true
+        )
+
+        val patchNote = if (report.actionsApplied.isNotEmpty()) {
+            "Binary Repaired (${report.actionsApplied.joinToString("; ")}) · ${recheck.forensicSummary}"
+        } else {
+            recheck.forensicSummary
+        }
+
+        RepairedRestoreResult(
+            restoredFile = destFile,
+            report = report,
+            updatedScore = maxOf(item.integrityScore, recheck.integrityScore),
+            updatedTier = recheck.integrityTier.name,
+            updatedSummary = patchNote
+        )
+    }
+
+    private fun readAllBytesForItem(item: RecoveredFileEntity): ByteArray? {
+        return try {
+            when {
+                item.restoredFilePath != null && File(item.restoredFilePath).exists() ->
+                    File(item.restoredFilePath).readBytes()
+                item.carvedCachePath != null && File(item.carvedCachePath).exists() ->
+                    File(item.carvedCachePath).readBytes()
+                else -> {
+                    val uri = Uri.parse(item.sourceUri)
+                    val file = if (!item.isSafUri) uri.path?.let { File(it) } else null
+                    if (file != null && file.exists()) file.readBytes()
+                    else context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     suspend fun exportToSafFolder(
@@ -1148,18 +1394,99 @@ class DeepScanEngine(
         }
         created++
 
+        // 9. WhatsApp Media Archive photo (2023) with EXIF Camera Model tag
+        val waDir = File(labSandboxDir, "WhatsApp/Media").apply { mkdirs() }
+        val waPhoto2023 = injectExifDateIntoJpeg(
+            jpegBytes = createArtisticBitmapBytes(
+                width = 640,
+                height = 480,
+                topColor = Color.rgb(12, 46, 38),
+                bottomColor = Color.rgb(34, 158, 114),
+                accentColor = Color.rgb(164, 245, 206),
+                title = "WHATSAPP MEDIA · MAY 2023",
+                format = Bitmap.CompressFormat.JPEG
+            ),
+            exifDateString = "2023:05:18 11:24:09",
+            cameraTag = "Pixel 8 Pro"
+        )
+        File(waDir, "IMG-20230518-WA0042.jpg").apply {
+            writeBytes(waPhoto2023)
+            setLastModified(now - 930L * dayMs)
+        }
+        created++
+
+        // 10. Shifted-Header + Clipped-EOF Corrupted JPEG (96 bytes garbage prefix + stripped FF D9)
+        // Demonstrates Header Offset Sync & One-Tap Binary Media Repair!
+        val shiftedRaw = ByteArrayOutputStream().apply {
+            write(ByteArray(96) { idx -> ((idx * 13 + 7) and 0x7E).toByte() })
+            // Strip trailing 2-byte FF D9 EOI marker so repair synthesizes it back
+            val trimmed = if (alpine2022.size > 4) alpine2022.copyOfRange(0, alpine2022.size - 2) else alpine2022
+            write(trimmed)
+        }.toByteArray()
+        File(labSandboxDir, "DCIM_shifted_header_2022.chk").apply {
+            writeBytes(shiftedRaw)
+            setLastModified(now - 1_480L * dayMs)
+        }
+        created++
+
+        // 11. Video Cache (.vcache) blob with embedded ISO BMFF MP4 (ftyp + moov/mvhd + mdat)
+        // Demonstrates 9-Format MP4 Atom Carver + MP4 mvhd Historical Date Extraction!
+        val mp4Blob = ByteArrayOutputStream().apply {
+            write(ByteArray(128) { idx -> ((idx * 23 + 3) and 0x7F).toByte() })
+            write(buildRealMinimalMp4Container())
+            write(ByteArray(192) { 0x00 })
+        }.toByteArray()
+        File(labSandboxDir, "exo_video_cache_2024.vcache").apply {
+            writeBytes(mp4Blob)
+            setLastModified(now - 740L * dayMs)
+        }
+        created++
+
         created
+    }
+
+    private fun buildRealMinimalMp4Container(): ByteArray {
+        fun be32(v: Int): ByteArray = byteArrayOf(
+            ((v shr 24) and 0xFF).toByte(),
+            ((v shr 16) and 0xFF).toByte(),
+            ((v shr 8) and 0xFF).toByte(),
+            (v and 0xFF).toByte()
+        )
+        // ftyp box (24 bytes): isom / mp42
+        val ftyp = be32(24) + "ftypisom".encodeToByteArray() + be32(512) + "isommp42".encodeToByteArray()
+
+        // mvhd box (108 bytes) with 2024-06-15 creation timestamp in Mac 1904 epoch
+        val unix2024Sec = 1_718_452_800L // 2024-06-15 12:00:00 UTC
+        val macSec = (unix2024Sec + 2_082_844_800L).toInt()
+        val mvhdPayload = ByteArray(100)
+        val ts = be32(macSec)
+        System.arraycopy(ts, 0, mvhdPayload, 4, 4) // creation_time
+        System.arraycopy(ts, 0, mvhdPayload, 8, 4) // modification_time
+        System.arraycopy(be32(1000), 0, mvhdPayload, 12, 4) // timescale
+        System.arraycopy(be32(12000), 0, mvhdPayload, 16, 4) // duration (12s)
+        val mvhd = be32(108) + "mvhd".encodeToByteArray() + mvhdPayload
+        val moov = be32(8 + mvhd.size) + "moov".encodeToByteArray() + mvhd
+
+        // mdat box (4096 bytes of structured non-zero media payload)
+        val mdatPayload = ByteArray(4088) { idx -> (((idx * 73 + 19) xor (idx shr 2)) and 0xFF).toByte() }
+        val mdat = be32(8 + mdatPayload.size) + "mdat".encodeToByteArray() + mdatPayload
+
+        return ftyp + moov + mdat
     }
 
     /**
      * Inserts a minimal valid JPEG APP1 (FF E1) EXIF ASCII block immediately after SOI (FF D8)
      * so ForensicMetadataExtractor recovers authentic EXIF timestamps from test artifacts.
      */
-    private fun injectExifDateIntoJpeg(jpegBytes: ByteArray, exifDateString: String): ByteArray {
+    private fun injectExifDateIntoJpeg(
+        jpegBytes: ByteArray,
+        exifDateString: String,
+        cameraTag: String = "Recovo Lab"
+    ): ByteArray {
         if (jpegBytes.size < 4 || jpegBytes[0] != 0xFF.toByte() || jpegBytes[1] != 0xD8.toByte()) {
             return jpegBytes
         }
-        val payload = ("Exif\u0000\u0000Recovo\u0000$exifDateString\u0000").encodeToByteArray()
+        val payload = ("Exif\u0000\u0000$cameraTag\u0000$exifDateString\u0000").encodeToByteArray()
         val segLen = payload.size + 2
         val out = ByteArrayOutputStream(jpegBytes.size + segLen + 2)
         out.write(0xFF)

@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -49,8 +50,10 @@ fun SettingsScreen(
     telemetry: StorageTelemetry,
     onToggleCarve: (Boolean) -> Unit,
     onToggleRepairExt: (Boolean) -> Unit,
+    onToggleRepairClipped: (Boolean) -> Unit,
     onToggleDedupe: (Boolean) -> Unit,
     onToggleShadowBin: (Boolean) -> Unit,
+    onSelectMinFileSizeKb: (Int) -> Unit,
     onToggleDarkTheme: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -171,6 +174,13 @@ fun SettingsScreen(
                     )
                     HorizontalDivider(color = ext.subtleBorder)
                     SettingToggleRow(
+                        title = stringResource(R.string.setting_repair_clipped),
+                        checked = settings.autoRepairClippedMedia,
+                        testTag = "toggle_repair_clipped",
+                        onCheckedChange = onToggleRepairClipped
+                    )
+                    HorizontalDivider(color = ext.subtleBorder)
+                    SettingToggleRow(
                         title = stringResource(R.string.setting_dedupe),
                         checked = settings.flagDuplicates,
                         testTag = "toggle_dedupe",
@@ -183,6 +193,37 @@ fun SettingsScreen(
                         testTag = "toggle_shadow_bin",
                         onCheckedChange = onToggleShadowBin
                     )
+                    HorizontalDivider(color = ext.subtleBorder)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.setting_min_file_size),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(
+                                1 to "1 KB+",
+                                10 to "10 KB+",
+                                100 to "100 KB+",
+                                1024 to "1 MB+"
+                            ).forEach { (kb, label) ->
+                                FilterChip(
+                                    selected = settings.minFileSizeKb == kb,
+                                    onClick = { onSelectMinFileSizeKb(kb) },
+                                    modifier = Modifier.testTag("min_size_${kb}kb"),
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+                    }
                     HorizontalDivider(color = ext.subtleBorder)
                     SettingToggleRow(
                         title = stringResource(R.string.setting_dark_theme),

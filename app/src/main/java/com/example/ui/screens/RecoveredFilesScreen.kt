@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -64,10 +65,12 @@ import com.example.ui.viewmodel.TimeRangeFilter
 @Composable
 fun RecoveredFilesScreen(
     files: List<RecoveredFileEntity>,
+    availableSourceApps: List<String>,
     filterState: FilterState,
     selectedIds: Set<Long>,
     onSearchChange: (String) -> Unit,
     onSelectCategory: (MediaCategory?) -> Unit,
+    onSelectSourceApp: (String?) -> Unit,
     onSelectIntegrity: (IntegrityFilter) -> Unit,
     onSelectTimeRange: (TimeRangeFilter) -> Unit,
     onCycleSortOrder: () -> Unit,
@@ -227,6 +230,41 @@ fun RecoveredFilesScreen(
                         modifier = Modifier.testTag("time_filter_${range.name.lowercase()}"),
                         label = { Text(range.label) }
                     )
+                }
+            }
+
+            // Originating Source App Filter Row (WhatsApp, Camera, LOST.DIR, Gallery Cache, etc.)
+            if (availableSourceApps.isNotEmpty()) {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    item {
+                        Icon(
+                            imageVector = Icons.Filled.TravelExplore,
+                            contentDescription = null,
+                            tint = ext.intactGreen,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = filterState.selectedSourceApp == null,
+                            onClick = { onSelectSourceApp(null) },
+                            modifier = Modifier.testTag("source_filter_all"),
+                            label = { Text("All Sources") }
+                        )
+                    }
+                    items(availableSourceApps) { sourceApp ->
+                        FilterChip(
+                            selected = filterState.selectedSourceApp == sourceApp,
+                            onClick = {
+                                onSelectSourceApp(if (filterState.selectedSourceApp == sourceApp) null else sourceApp)
+                            },
+                            modifier = Modifier.testTag("source_filter_${sourceApp.lowercase().replace(" ", "_")}"),
+                            label = { Text(sourceApp) }
+                        )
+                    }
                 }
             }
         }

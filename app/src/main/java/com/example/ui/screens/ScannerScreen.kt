@@ -64,12 +64,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.local.MediaCategory
 import com.example.data.local.MountedFolderEntity
 import com.example.data.local.ScanMode
+import com.example.engine.DiscoveredSource
 import com.example.engine.LiveScanProgress
 import com.example.engine.MediaStoreTrashScanner
 import com.example.engine.ShadowBinStatus
 import com.example.ui.components.SectorScanVisualizer
+import com.example.ui.components.SourceDiscoveryCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.formatByteSize
 import com.example.ui.theme.RecovoThemeExtras
@@ -77,13 +80,19 @@ import com.example.ui.theme.RecovoThemeExtras
 @Composable
 fun ScannerScreen(
     selectedMode: ScanMode,
+    targetMediaFocus: MediaCategory?,
     progress: LiveScanProgress,
+    discoveredSources: List<DiscoveredSource>,
+    isProbingSources: Boolean,
     mountedFolders: List<MountedFolderEntity>,
     totalIndexedCount: Int,
     hasAllFilesAccess: Boolean,
     shadowBinStatus: ShadowBinStatus,
     onSelectMode: (ScanMode) -> Unit,
+    onSelectMediaFocus: (MediaCategory?) -> Unit,
     onStartScan: () -> Unit,
+    onScanSingleSource: (DiscoveredSource) -> Unit,
+    onRefreshSources: () -> Unit,
     onStopScan: () -> Unit,
     onRequestAllFilesAccess: () -> Unit,
     onSnapshotShadowBin: () -> Unit,
@@ -264,7 +273,20 @@ fun ScannerScreen(
             }
         }
 
-        // 5. Non-Root Deep Recovery Engines (All Files Access + Shadow Recycle Bin + System Trash)
+        // 5. Live Source Discovery Radar & Targeted Deep Scan
+        item {
+            SourceDiscoveryCard(
+                sources = discoveredSources,
+                isProbing = isProbingSources,
+                isScanning = progress.isScanning,
+                targetMediaFocus = targetMediaFocus,
+                onSelectMediaFocus = onSelectMediaFocus,
+                onRefreshSources = onRefreshSources,
+                onScanSingleSource = onScanSingleSource
+            )
+        }
+
+        // 6. Non-Root Deep Recovery Engines (All Files Access + Shadow Recycle Bin + System Trash)
         item {
             NonRootEnginesCard(
                 hasAllFilesAccess = hasAllFilesAccess,

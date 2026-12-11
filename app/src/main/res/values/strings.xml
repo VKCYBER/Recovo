@@ -30,6 +30,8 @@
     <string name="scan_targets_title">Scan Targets</string>
     <string name="scan_targets_desc">Mount any device folder via Android Storage Access Framework or scan local partitions</string>
     <string name="partition_local_cache">App Storage &amp; Residual Cache</string>
+    <string name="source_radar_title">Source Discovery Radar</string>
+    <string name="media_focus_label">Target Media Focus (Optional Pre-Scan Filter)</string>
 
     <!-- Recovered Files Screen -->
     <string name="recovered_title">Recoverable Media &amp; Files</string>
@@ -46,6 +48,7 @@
     <string name="sheet_historical_timeline">Recovered Historical Timestamp</string>
     <string name="sheet_hex_header">Binary Header Inspector (First 64 Bytes)</string>
     <string name="sheet_restore_vault">Restore to Vault</string>
+    <string name="sheet_binary_repair_restore">Deep Binary Repair &amp; Restore</string>
     <string name="sheet_export_saf">Export to Folder</string>
     <string name="sheet_open_share">Share / Open</string>
 
@@ -63,8 +66,10 @@
     <string name="settings_title">Scan &amp; Recovery Settings</string>
     <string name="setting_carve_streams">Carve embedded .thumbdata streams (64 KB chunked)</string>
     <string name="setting_repair_ext">Auto-repair stripped or corrupted extensions</string>
+    <string name="setting_repair_clipped">Auto-repair shifted headers &amp; clipped EOF trailers</string>
     <string name="setting_dedupe">Flag duplicate files via SHA-256 fingerprint</string>
     <string name="setting_shadow_bin">Background Shadow Recycle Bin (FileObserver)</string>
+    <string name="setting_min_file_size">Minimum Recoverable File Size (Skip Tiny Icons)</string>
     <string name="setting_dark_theme">Forensic Dark Theme</string>
     <string name="btn_grant_all_files">Grant All Files Access</string>
     <string name="btn_snapshot_now">Snapshot Now</string>
@@ -79,4 +84,5 @@
     <string name="cd_delete_vault_item">Remove item from vault</string>
     <string name="cd_clear_search">Clear search query</string>
     <string name="cd_sort_order">Change file sort order</string>
+    <string name="cd_refresh_sources">Refresh discovered storage sources</string>
 </resources>

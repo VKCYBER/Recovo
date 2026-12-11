@@ -87,8 +87,12 @@ fun RecovoApp(viewModel: RecovoViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val selectedScanMode by viewModel.selectedScanMode.collectAsStateWithLifecycle()
+    val targetMediaFocus by viewModel.targetMediaFocus.collectAsStateWithLifecycle()
+    val discoveredSources by viewModel.discoveredSources.collectAsStateWithLifecycle()
+    val isProbingSources by viewModel.isProbingSources.collectAsStateWithLifecycle()
     val liveProgress by viewModel.liveScanProgress.collectAsStateWithLifecycle()
     val allRecovered by viewModel.allRecoveredFiles.collectAsStateWithLifecycle()
+    val availableSourceApps by viewModel.availableSourceApps.collectAsStateWithLifecycle()
     val filteredRecovered by viewModel.filteredRecoveredFiles.collectAsStateWithLifecycle()
     val restoredFiles by viewModel.restoredFiles.collectAsStateWithLifecycle()
     val scanSessions by viewModel.scanSessions.collectAsStateWithLifecycle()
@@ -269,13 +273,19 @@ fun RecovoApp(viewModel: RecovoViewModel) {
                         when (selectedTab) {
                             RecovoTab.SCANNER -> ScannerScreen(
                                 selectedMode = selectedScanMode,
+                                targetMediaFocus = targetMediaFocus,
                                 progress = liveProgress,
+                                discoveredSources = discoveredSources,
+                                isProbingSources = isProbingSources,
                                 mountedFolders = mountedFolders,
                                 totalIndexedCount = allRecovered.size,
                                 hasAllFilesAccess = hasAllFilesAccess,
                                 shadowBinStatus = shadowBinStatus,
                                 onSelectMode = viewModel::selectScanMode,
-                                onStartScan = viewModel::startScan,
+                                onSelectMediaFocus = viewModel::selectTargetMediaFocus,
+                                onStartScan = { viewModel.startScan() },
+                                onScanSingleSource = { source -> viewModel.startScan(targetedSource = source) },
+                                onRefreshSources = viewModel::refreshDiscoveredSources,
                                 onStopScan = viewModel::stopScan,
                                 onRequestAllFilesAccess = ::openAllFilesAccessSettings,
                                 onSnapshotShadowBin = viewModel::snapshotShadowBinNow,
@@ -293,10 +303,12 @@ fun RecovoApp(viewModel: RecovoViewModel) {
 
                             RecovoTab.RECOVERED -> RecoveredFilesScreen(
                                 files = filteredRecovered,
+                                availableSourceApps = availableSourceApps,
                                 filterState = filterState,
                                 selectedIds = selectedIds,
                                 onSearchChange = viewModel::updateSearchQuery,
                                 onSelectCategory = viewModel::selectCategoryFilter,
+                                onSelectSourceApp = viewModel::selectSourceAppFilter,
                                 onSelectIntegrity = viewModel::selectIntegrityFilter,
                                 onSelectTimeRange = viewModel::selectTimeRangeFilter,
                                 onCycleSortOrder = viewModel::cycleSortOrder,
@@ -345,8 +357,10 @@ fun RecovoApp(viewModel: RecovoViewModel) {
                                 telemetry = telemetry,
                                 onToggleCarve = viewModel::setCarveEmbeddedStreams,
                                 onToggleRepairExt = viewModel::setAutoRepairExtensions,
+                                onToggleRepairClipped = viewModel::setAutoRepairClippedMedia,
                                 onToggleDedupe = viewModel::setFlagDuplicates,
                                 onToggleShadowBin = viewModel::setShadowBinEnabled,
+                                onSelectMinFileSizeKb = viewModel::setMinFileSizeKb,
                                 onToggleDarkTheme = viewModel::setDarkThemeEnabled,
                                 modifier = contentModifier
                             )
@@ -362,6 +376,9 @@ fun RecovoApp(viewModel: RecovoViewModel) {
                     file = activeFile,
                     onDismiss = { viewModel.inspectFile(null) },
                     onRestoreToVault = { viewModel.restoreSingleFile(activeFile) },
+                    onRepairAndRestore = if (activeFile.canBinaryRepair) {
+                        { viewModel.repairAndRestoreSingleFile(activeFile) }
+                    } else null,
                     onExportToFolder = {
                         viewModel.queueExport(listOf(activeFile))
                         exportFolderLauncher.launch(null)

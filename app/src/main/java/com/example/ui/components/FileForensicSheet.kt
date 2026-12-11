@@ -18,13 +18,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -61,6 +64,7 @@ fun FileForensicSheet(
     file: RecoveredFileEntity,
     onDismiss: () -> Unit,
     onRestoreToVault: () -> Unit,
+    onRepairAndRestore: (() -> Unit)? = null,
     onExportToFolder: () -> Unit,
     onRestoreSystemTrash: (() -> Unit)? = null,
     onShareRestored: (() -> Unit)?
@@ -267,6 +271,52 @@ fun FileForensicSheet(
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
+
+                // Source Provenance & Recovery Method Row
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.TravelExplore,
+                        contentDescription = null,
+                        tint = ext.intactGreen,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = buildString {
+                                append("Source: ${file.sourceApp}")
+                                if (!file.cameraDevice.isNullOrBlank()) {
+                                    append(" · ${file.cameraDevice}")
+                                }
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = buildString {
+                                append(file.recoveryMethod)
+                                if (!file.containerOffsetHex.isNullOrBlank()) {
+                                    append(" · Offset ${file.containerOffsetHex}")
+                                }
+                            },
+                            style = RecovoMonoSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = "SHA-256 Prefix: ${file.sha256Hash}  ·  Magic: ${file.magicHex}",
                     style = RecovoMonoSmall,
@@ -326,6 +376,31 @@ fun FileForensicSheet(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(text = stringResource(R.string.btn_untrash_android))
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+
+            // One-Tap Binary Header/Trailer Repair CTA for corrupted, shifted, or clipped media
+            if (file.canBinaryRepair && onRepairAndRestore != null) {
+                Button(
+                    onClick = onRepairAndRestore,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("sheet_binary_repair_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ext.repairAmber,
+                        contentColor = MaterialTheme.colorScheme.surface
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Build,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(text = stringResource(R.string.sheet_binary_repair_restore))
                 }
                 Spacer(modifier = Modifier.height(10.dp))
             }

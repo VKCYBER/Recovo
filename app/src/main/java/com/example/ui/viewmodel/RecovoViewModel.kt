@@ -18,7 +18,9 @@ import com.example.data.repository.RecovoRepository
 import com.example.data.repository.StorageTelemetry
 import com.example.engine.AgeBucket
 import com.example.engine.DeepScanEngine
+import com.example.engine.DiscoveredSource
 import com.example.engine.LiveScanProgress
+import com.example.engine.ScanFilterConfig
 import com.example.engine.ShadowBinStatus
 import com.example.engine.ShadowRecycleBinManager
 import kotlinx.coroutines.CancellationException
@@ -70,6 +72,7 @@ enum class SortOrder(val label: String) {
 data class FilterState(
     val searchQuery: String = "",
     val selectedCategory: MediaCategory? = null,
+    val selectedSourceApp: String? = null,
     val integrityFilter: IntegrityFilter = IntegrityFilter.ALL,
     val timeRangeFilter: TimeRangeFilter = TimeRangeFilter.ALL_TIME,
     val sortOrder: SortOrder = SortOrder.INTEGRITY_DESC,
@@ -95,6 +98,15 @@ class RecovoViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _selectedScanMode = MutableStateFlow(ScanMode.DEEPEST)
     val selectedScanMode: StateFlow<ScanMode> = _selectedScanMode.asStateFlow()
+
+    private val _targetMediaFocus = MutableStateFlow<MediaCategory?>(null)
+    val targetMediaFocus: StateFlow<MediaCategory?> = _targetMediaFocus.asStateFlow()
+
+    private val _discoveredSources = MutableStateFlow<List<DiscoveredSource>>(emptyList())
+    val discoveredSources: StateFlow<List<DiscoveredSource>> = _discoveredSources.asStateFlow()
+
+    private val _isProbingSources = MutableStateFlow(false)
+    val isProbingSources: StateFlow<Boolean> = _isProbingSources.asStateFlow()
 
     private val _liveScanProgress = MutableStateFlow(LiveScanProgress())
     val liveScanProgress: StateFlow<LiveScanProgress> = _liveScanProgress.asStateFlow()
@@ -152,6 +164,14 @@ class RecovoViewModel(application: Application) : AndroidViewModel(application) 
         initialValue = emptyList()
     )
 
+    val availableSourceApps: StateFlow<List<String>> = allRecoveredFiles.combine(_filterState) { files, _ ->
+        files.map { it.sourceApp }.distinct().sorted()
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
     val filteredRecoveredFiles: StateFlow<List<RecoveredFileEntity>> = combine(
         allRecoveredFiles,
         _filterState
@@ -163,17 +183,22 @@ class RecovoViewModel(application: Application) : AndroidViewModel(application) 
                 item.originalPath.contains(filter.searchQuery, ignoreCase = true) ||
                 item.magicHex.contains(filter.searchQuery, ignoreCase = true) ||
                 item.dateSource.contains(filter.searchQuery, ignoreCase = true) ||
-                item.relativeAgeLabel.contains(filter.searchQuery, ignoreCase = true)
+                item.relativeAgeLabel.contains(filter.searchQuery, ignoreCase = true) ||
+                item.sourceApp.contains(filter.searchQuery, ignoreCase = true) ||
+                (item.cameraDevice?.contains(filter.searchQuery, ignoreCase = true) == true)
 
             val matchesCategory = filter.selectedCategory == null ||
                 item.category == filter.selectedCategory.name
+
+            val matchesSourceApp = filter.selectedSourceApp == null ||
+                item.sourceApp.equals(filter.selectedSourceApp, ignoreCase = true)
 
             val matchesIntegrity = when (filter.integrityFilter) {
                 IntegrityFilter.ALL -> true
                 IntegrityFilter.SYSTEM_TRASH -> item.isSystemTrash
                 IntegrityFilter.SHADOW_BIN -> item.recoveryOrigin.startsWith("Shadow")
                 IntegrityFilter.INTACT -> item.integrityTier == IntegrityTier.INTACT.name
-                IntegrityFilter.REPAIRABLE -> item.integrityTier == IntegrityTier.REPAIRABLE.name
+                IntegrityFilter.REPAIRABLE -> item.integrityTier == IntegrityTier.REPAIRABLE.name || item.canBinaryRepair
                 IntegrityFilter.CARVED -> item.isCarvedStream
                 IntegrityFilter.DUPLICATES -> item.isDuplicate
             }
@@ -187,7 +212,7 @@ class RecovoViewModel(application: Application) : AndroidViewModel(application) 
                 TimeRangeFilter.MULTI_YEAR -> item.ageBucket == AgeBucket.MULTI_YEAR.name
             }
 
-            matchesQuery && matchesCategory && matchesIntegrity && matchesTime
+            matchesQuery && matchesCategory && matchesSourceApp && matchesIntegrity && matchesTime
         }
 
         when (filter.sortOrder) {
@@ -217,11 +242,20 @@ class RecovoViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }
+        refreshDiscoveredSources()
     }
 
     override fun onCleared() {
         super.onCleared()
         repository.stopShadowMonitoring()
+    }
+
+    fun refreshDiscoveredSources() {
+        viewModelScope.launch {
+            _isProbingSources.value = true
+            _discoveredSources.value = repository.discoverStorageSources()
+            _isProbingSources.value = false
+        }
     }
 
     fun refreshPermissionsAndObserver() {
@@ -231,8 +265,9 @@ class RecovoViewModel(application: Application) : AndroidViewModel(application) 
         if (settings.value.shadowBinEnabled) {
             repository.startShadowMonitoring()
         }
+        refreshDiscoveredSources()
         if (granted && !previouslyGranted) {
-            _snackbarEvents.tryEmit("All Files Access granted · Deepest multi-year cache & LOST.DIR scan unlocked")
+            _snackbarEvents.tryEmit("All Files Access granted · Deepest multi-year cache & SD source radar unlocked")
         }
     }
 
@@ -286,22 +321,39 @@ class RecovoViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun startScan() {
+    fun selectTargetMediaFocus(category: MediaCategory?) {
+        if (!_liveScanProgress.value.isScanning) {
+            _targetMediaFocus.value = category
+        }
+    }
+
+    fun startScan(targetedSource: DiscoveredSource? = null) {
         if (_liveScanProgress.value.isScanning) return
-        val mode = _selectedScanMode.value
+        val mode = if (targetedSource != null) ScanMode.DEEPEST else _selectedScanMode.value
+        if (targetedSource != null) {
+            _selectedScanMode.value = ScanMode.DEEPEST
+        }
         _selectedFileIds.value = emptySet()
+
+        val filter = ScanFilterConfig(
+            targetMediaFocus = _targetMediaFocus.value,
+            minFileSizeBytes = settings.value.minFileSizeKb * 1024L,
+            targetedSource = targetedSource
+        )
 
         scanJob = viewModelScope.launch {
             try {
-                val session = repository.executeScan(mode) { progress ->
+                val session = repository.executeScan(mode, filter) { progress ->
                     _liveScanProgress.value = progress
                 }
                 refreshStorageTelemetry()
+                refreshDiscoveredSources()
+                val label = targetedSource?.name ?: mode.displayName
                 val msg = if (session.recoverableFound > 0) {
-                    "${mode.displayName} complete · Found ${session.recoverableFound} items" +
+                    "$label complete · Found ${session.recoverableFound} items" +
                         if (session.carvedStreamsFound > 0) " (${session.carvedStreamsFound} carved)" else ""
                 } else {
-                    "${mode.displayName} complete · Grant All Files Access, mount a folder, or seed test files"
+                    "$label complete · No matching files found with current filter"
                 }
                 _snackbarEvents.tryEmit(msg)
                 if (session.recoverableFound > 0) {
@@ -367,6 +419,10 @@ class RecovoViewModel(application: Application) : AndroidViewModel(application) 
         _filterState.update { it.copy(selectedCategory = category) }
     }
 
+    fun selectSourceAppFilter(sourceApp: String?) {
+        _filterState.update { it.copy(selectedSourceApp = sourceApp) }
+    }
+
     fun selectIntegrityFilter(filter: IntegrityFilter) {
         _filterState.update { it.copy(integrityFilter = filter) }
     }
@@ -418,6 +474,22 @@ class RecovoViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun repairAndRestoreSingleFile(file: RecoveredFileEntity) {
+        viewModelScope.launch {
+            try {
+                val result = repository.repairAndRestoreSingleFile(file)
+                refreshStorageTelemetry()
+                _inspectedFile.value = null
+                val patches = result.report.actionsApplied.size
+                _snackbarEvents.tryEmit(
+                    "Binary Repair complete ($patches patch${if (patches == 1) "" else "es"}) · Integrity ${result.updatedScore}% · Saved to Vault"
+                )
+            } catch (e: Exception) {
+                _snackbarEvents.tryEmit("Binary repair failed: ${e.message ?: "unreadable stream"}")
+            }
+        }
+    }
+
     fun restoreSelectedFiles() {
         val ids = _selectedFileIds.value
         if (ids.isEmpty()) return
@@ -462,12 +534,20 @@ class RecovoViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { repository.setAutoRepairExtensions(enabled) }
     }
 
+    fun setAutoRepairClippedMedia(enabled: Boolean) {
+        viewModelScope.launch { repository.setAutoRepairClippedMedia(enabled) }
+    }
+
     fun setFlagDuplicates(enabled: Boolean) {
         viewModelScope.launch { repository.setFlagDuplicates(enabled) }
     }
 
     fun setShadowBinEnabled(enabled: Boolean) {
         viewModelScope.launch { repository.setShadowBinEnabled(enabled) }
+    }
+
+    fun setMinFileSizeKb(minKb: Int) {
+        viewModelScope.launch { repository.setMinFileSizeKb(minKb) }
     }
 
     fun setDarkThemeEnabled(enabled: Boolean) {

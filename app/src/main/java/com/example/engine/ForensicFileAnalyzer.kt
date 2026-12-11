@@ -29,27 +29,49 @@ data class ForensicAnalysisResult(
     val dateSource: String,
     val ageBucket: AgeBucket,
     val relativeAgeLabel: String,
+    val sourceApp: String,
+    val cameraDevice: String?,
+    val recoveryMethod: String,
+    val headerOffsetBytes: Int,
+    val canBinaryRepair: Boolean,
     val forensicSummary: String
 )
 
 /**
  * Deterministic on-device binary forensic analyzer.
- * Verifies magic-byte headers, EOF trailers, Shannon entropy, null-sector overwrites,
- * container structure, BitmapFactory decodability, and embedded historical EXIF/PDF/MP4 dates.
+ * Verifies magic-byte headers (including shifted-offset header sync), EOF trailers,
+ * Shannon entropy, null-sector overwrites, container structure, BitmapFactory decodability,
+ * embedded historical EXIF/PDF/MP4 dates, and originating source app attribution.
  */
 object ForensicFileAnalyzer {
 
     fun analyze(
         originalFileName: String,
+        originalPath: String = "",
+        originTag: String = "",
         sizeBytes: Long,
         lastModifiedMillis: Long,
         headerBuffer: ByteArray,
         tailBuffer: ByteArray,
         fullImageBytesForProbe: ByteArray?,
         isCarvedStream: Boolean,
+        isSystemTrash: Boolean = false,
         autoRepairExtensions: Boolean
     ): ForensicAnalysisResult {
-        val signature = FileSignatureRegistry.detectSignature(headerBuffer)
+        var signature = FileSignatureRegistry.detectSignature(headerBuffer)
+        var headerOffsetBytes = 0
+        var effectiveHeader = headerBuffer
+
+        // Deep Header Offset Sync: if byte 0 is corrupted/shifted, probe up to 16 KB for real magic bytes
+        if (signature == null && headerBuffer.size >= 32) {
+            val shifted = BinaryMediaRepairer.detectOffsetSignature(headerBuffer)
+            if (shifted != null) {
+                signature = shifted.signature
+                headerOffsetBytes = shifted.byteOffset
+                effectiveHeader = headerBuffer.copyOfRange(shifted.byteOffset, headerBuffer.size)
+            }
+        }
+
         val isUtf8Text = if (signature == null) FileSignatureRegistry.isLikelyUtf8Text(headerBuffer) else false
 
         val detectedCategory: MediaCategory
@@ -84,17 +106,18 @@ object ForensicFileAnalyzer {
             }
         }
 
-        val sample = if (tailBuffer.isNotEmpty() && tailBuffer !== headerBuffer) {
-            headerBuffer + tailBuffer
+        val sample = if (tailBuffer.isNotEmpty() && tailBuffer !== effectiveHeader) {
+            effectiveHeader + tailBuffer
         } else {
-            headerBuffer
+            effectiveHeader
         }
 
         val shannonEntropy = computeNormalizedEntropy(sample)
         val nullRatio = computeNullByteRatio(sample)
 
         val headerScore = when {
-            signature != null -> 1.0f
+            signature != null && headerOffsetBytes == 0 -> 1.0f
+            signature != null && headerOffsetBytes > 0 -> 0.88f
             isUtf8Text -> 0.85f
             sizeBytes > 0 -> 0.30f
             else -> 0.0f
@@ -110,12 +133,16 @@ object ForensicFileAnalyzer {
         var heightPx = 0
         var imageDecodable = detectedCategory != MediaCategory.PHOTOS
         if (detectedCategory == MediaCategory.PHOTOS && fullImageBytesForProbe != null && fullImageBytesForProbe.isNotEmpty()) {
-            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(fullImageBytesForProbe, 0, fullImageBytesForProbe.size, opts)
-            if (opts.outWidth > 0 && opts.outHeight > 0) {
-                widthPx = opts.outWidth
-                heightPx = opts.outHeight
-                imageDecodable = true
+            val probeStart = headerOffsetBytes.coerceIn(0, fullImageBytesForProbe.size)
+            val probeLen = fullImageBytesForProbe.size - probeStart
+            if (probeLen > 16) {
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(fullImageBytesForProbe, probeStart, probeLen, opts)
+                if (opts.outWidth > 0 && opts.outHeight > 0) {
+                    widthPx = opts.outWidth
+                    heightPx = opts.outHeight
+                    imageDecodable = true
+                }
             }
         }
 
@@ -130,7 +157,7 @@ object ForensicFileAnalyzer {
         val extensionRepaired = autoRepairExtensions && !extMatches && (signature != null || isUtf8Text)
         val suggestedFileName = buildSuggestedName(originalFileName, targetExtension, extensionRepaired, isCarvedStream)
 
-        val structuralScore = computeStructuralScore(signature, headerBuffer, tailBuffer, nullRatio)
+        val structuralScore = computeStructuralScore(signature, effectiveHeader, tailBuffer, nullRatio)
         val entropyFit = if (signature != null) {
             if (shannonEntropy in signature.expectedEntropyMin..signature.expectedEntropyMax) 1.0f
             else (1.0f - (min(
@@ -143,14 +170,32 @@ object ForensicFileAnalyzer {
             0.40f
         }
 
-        // Extract historical EXIF / PDF / MP4 / filename capture date
+        val metadataBuffer = fullImageBytesForProbe ?: effectiveHeader
         val metadata = ForensicMetadataExtractor.extract(
             fileName = originalFileName,
             signatureId = signature?.id,
-            headerBuffer = fullImageBytesForProbe ?: headerBuffer,
+            headerBuffer = metadataBuffer,
             tailBuffer = tailBuffer,
             filesystemLastModified = lastModifiedMillis
         )
+
+        val attribution = SourceAttributionEngine.attribute(
+            fileName = originalFileName,
+            path = originalPath,
+            originTag = originTag,
+            signatureId = signature?.id,
+            headerBuffer = metadataBuffer,
+            isCarvedStream = isCarvedStream,
+            isSystemTrash = isSystemTrash,
+            extensionRepaired = extensionRepaired,
+            trailerValid = trailerValid,
+            headerOffsetShifted = headerOffsetBytes > 0
+        )
+
+        val canBinaryRepair = !isSystemTrash && (
+            headerOffsetBytes > 0 ||
+                BinaryMediaRepairer.canRepair(headerBuffer, tailBuffer, signature, trailerValid, nullRatio)
+            )
 
         var score = 0f
         score += headerScore * 34f
@@ -160,6 +205,9 @@ object ForensicFileAnalyzer {
         score += entropyFit * 6f
         score += (if (imageDecodable) 1.0f else 0.25f) * 6f
 
+        if (headerOffsetBytes > 0) {
+            score -= 8f
+        }
         if (nullRatio > 0.20f) {
             score -= (nullRatio - 0.15f) * 55f
         }
@@ -174,8 +222,8 @@ object ForensicFileAnalyzer {
 
         val integrityTier = when {
             nullRatio > 0.25f || integrityScore < 62 -> IntegrityTier.FRAGMENTED
-            !trailerValid || extensionRepaired || isCarvedStream ->
-                if (integrityScore >= 88 && trailerValid && !extensionRepaired) IntegrityTier.INTACT
+            headerOffsetBytes > 0 || !trailerValid || extensionRepaired || isCarvedStream ->
+                if (integrityScore >= 88 && trailerValid && !extensionRepaired && headerOffsetBytes == 0) IntegrityTier.INTACT
                 else IntegrityTier.REPAIRABLE
             integrityScore >= 82 -> IntegrityTier.INTACT
             else -> IntegrityTier.REPAIRABLE
@@ -188,14 +236,16 @@ object ForensicFileAnalyzer {
             nullRatio = nullRatio,
             extensionRepaired = extensionRepaired,
             isCarvedStream = isCarvedStream,
+            headerOffsetBytes = headerOffsetBytes,
             widthPx = widthPx,
             heightPx = heightPx,
             metadata = metadata,
+            attribution = attribution,
             tier = integrityTier
         )
 
         val sha256 = computeSha256(fullImageBytesForProbe ?: sample)
-        val hexDump = FileSignatureRegistry.formatHexDump(headerBuffer, 64)
+        val hexDump = FileSignatureRegistry.formatHexDump(effectiveHeader, 64)
 
         return ForensicAnalysisResult(
             integrityScore = integrityScore,
@@ -218,6 +268,11 @@ object ForensicFileAnalyzer {
             dateSource = metadata.dateSource,
             ageBucket = metadata.ageBucket,
             relativeAgeLabel = metadata.relativeAgeLabel,
+            sourceApp = attribution.sourceApp,
+            cameraDevice = attribution.cameraDevice,
+            recoveryMethod = attribution.recoveryMethod,
+            headerOffsetBytes = headerOffsetBytes,
+            canBinaryRepair = canBinaryRepair,
             forensicSummary = summary
         )
     }
@@ -252,14 +307,18 @@ object ForensicFileAnalyzer {
         nullRatio: Float,
         extensionRepaired: Boolean,
         isCarvedStream: Boolean,
+        headerOffsetBytes: Int,
         widthPx: Int,
         heightPx: Int,
         metadata: HistoricalMetadata,
+        attribution: SourceAttribution,
         tier: IntegrityTier
     ): String {
         val parts = mutableListOf<String>()
-        if (isCarvedStream) {
-            parts.add("Carved embedded ${signature?.formatName ?: "stream"} from raw container")
+        if (headerOffsetBytes > 0) {
+            parts.add("Shifted ${signature?.formatName ?: "media"} header found @ +${headerOffsetBytes}B — binary repair ready")
+        } else if (isCarvedStream) {
+            parts.add("Carved embedded ${signature?.formatName ?: "stream"} (${attribution.recoveryMethod})")
         } else if (signature != null) {
             parts.add("Verified ${signature.formatName} magic header (${signature.hexDisplay})")
         } else if (isUtf8Text) {
@@ -268,6 +327,8 @@ object ForensicFileAnalyzer {
             parts.add("Unrecognized binary header — extension-based inspection")
         }
 
+        parts.add("Source: ${attribution.sourceApp}")
+        attribution.cameraDevice?.let { parts.add("Device: $it") }
         parts.add("${metadata.dateSource}: ${metadata.formattedDate} (${metadata.relativeAgeLabel})")
 
         if (widthPx > 0 && heightPx > 0) {
@@ -279,7 +340,7 @@ object ForensicFileAnalyzer {
         if (nullRatio > 0.22f) {
             parts.add("Zero-filled sector overwrite detected (${(nullRatio * 100).toInt()}% null bytes)")
         } else if (!trailerValid && signature?.trailerBytes != null) {
-            parts.add("EOF trailer clipped — partial stream repairable")
+            parts.add("EOF trailer clipped — one-tap binary repair ready")
         } else if (tier == IntegrityTier.INTACT) {
             parts.add("Full header-to-EOF structural integrity confirmed")
         }

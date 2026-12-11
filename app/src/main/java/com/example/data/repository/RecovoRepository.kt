@@ -13,8 +13,11 @@ import com.example.data.local.RecoveredFileEntity
 import com.example.data.local.ScanMode
 import com.example.data.local.ScanSessionEntity
 import com.example.engine.DeepScanEngine
+import com.example.engine.DiscoveredSource
 import com.example.engine.LiveScanProgress
 import com.example.engine.MediaStoreTrashScanner
+import com.example.engine.RepairedRestoreResult
+import com.example.engine.ScanFilterConfig
 import com.example.engine.ShadowBinStatus
 import com.example.engine.ShadowRecycleBinManager
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +52,10 @@ class RecovoRepository(
     val shadowBinStatus: StateFlow<ShadowBinStatus> = shadowRecycleBin.status
 
     fun hasAllFilesAccess(): Boolean = scanEngine.hasAllFilesAccess()
+
+    suspend fun discoverStorageSources(): List<DiscoveredSource> = withContext(Dispatchers.IO) {
+        scanEngine.discoverSources()
+    }
 
     fun startShadowMonitoring() = shadowRecycleBin.startMonitoring()
 
@@ -90,11 +97,15 @@ class RecovoRepository(
 
     suspend fun executeScan(
         mode: ScanMode,
+        scanFilter: ScanFilterConfig = ScanFilterConfig(),
         onProgress: (LiveScanProgress) -> Unit
     ): ScanSessionEntity {
         val startedAt = System.currentTimeMillis()
         val folders = dao.getMountedFoldersOnce()
         val currentSettings = preferences.settingsFlow.first()
+        val effectiveFilter = scanFilter.copy(
+            minFileSizeBytes = maxOf(scanFilter.minFileSizeBytes, currentSettings.minFileSizeKb * 1024L)
+        )
 
         val tempSession = ScanSessionEntity(
             mode = mode.name,
@@ -114,6 +125,7 @@ class RecovoRepository(
             mountedFolders = folders,
             settings = currentSettings,
             sessionId = sessionId,
+            scanFilter = effectiveFilter,
             onProgress = onProgress
         )
 
@@ -144,21 +156,47 @@ class RecovoRepository(
     }
 
     suspend fun restoreFiles(items: List<RecoveredFileEntity>): Int {
+        val currentSettings = preferences.settingsFlow.first()
         var restoredCount = 0
         for (item in items) {
             try {
-                val restoredFile = scanEngine.restoreToVault(item)
-                dao.markAsRestored(
-                    id = item.id,
-                    restoredPath = restoredFile.absolutePath,
-                    restoredAt = System.currentTimeMillis()
-                )
+                if (currentSettings.autoRepairClippedMedia && item.canBinaryRepair) {
+                    val result = scanEngine.repairAndRestoreToVault(item)
+                    dao.markRepairedAndRestored(
+                        id = item.id,
+                        restoredPath = result.restoredFile.absolutePath,
+                        restoredAt = System.currentTimeMillis(),
+                        newScore = result.updatedScore,
+                        newTier = result.updatedTier,
+                        newSummary = result.updatedSummary
+                    )
+                } else {
+                    val restoredFile = scanEngine.restoreToVault(item, autoRepairClipped = false)
+                    dao.markAsRestored(
+                        id = item.id,
+                        restoredPath = restoredFile.absolutePath,
+                        restoredAt = System.currentTimeMillis()
+                    )
+                }
                 restoredCount++
             } catch (_: Exception) {
                 // Skip individual failure and continue batch
             }
         }
         return restoredCount
+    }
+
+    suspend fun repairAndRestoreSingleFile(item: RecoveredFileEntity): RepairedRestoreResult {
+        val result = scanEngine.repairAndRestoreToVault(item)
+        dao.markRepairedAndRestored(
+            id = item.id,
+            restoredPath = result.restoredFile.absolutePath,
+            restoredAt = System.currentTimeMillis(),
+            newScore = result.updatedScore,
+            newTier = result.updatedTier,
+            newSummary = result.updatedSummary
+        )
+        return result
     }
 
     suspend fun exportFilesToFolder(items: List<RecoveredFileEntity>, destTreeUri: Uri): Int {
@@ -182,8 +220,10 @@ class RecovoRepository(
 
     suspend fun setCarveEmbeddedStreams(enabled: Boolean) = preferences.setCarveEmbeddedStreams(enabled)
     suspend fun setAutoRepairExtensions(enabled: Boolean) = preferences.setAutoRepairExtensions(enabled)
+    suspend fun setAutoRepairClippedMedia(enabled: Boolean) = preferences.setAutoRepairClippedMedia(enabled)
     suspend fun setFlagDuplicates(enabled: Boolean) = preferences.setFlagDuplicates(enabled)
     suspend fun setShadowBinEnabled(enabled: Boolean) = preferences.setShadowBinEnabled(enabled)
+    suspend fun setMinFileSizeKb(minKb: Int) = preferences.setMinFileSizeKb(minKb)
     suspend fun setDarkThemeEnabled(enabled: Boolean) = preferences.setDarkThemeEnabled(enabled)
 
     fun readStorageTelemetry(): StorageTelemetry {
