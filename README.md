@@ -20,6 +20,7 @@
 - **Non-Root Recovery Engines & Air-Gapped Offline Vault**
   - Optional Android 11+ All Files Access (`MANAGE_EXTERNAL_STORAGE`) for hidden `.thumbnails` / `LOST.DIR` / legacy cache scanning, paired with Android **Storage Access Framework (SAF)**, **Android Photo Picker**, background **`FileObserver` Shadow Recycle Bin**, and **Android 11+ MediaStore System Trash** one-tap restore.
   - Restore recovered files into Recovo's private local Vault, export directly to any user-selected folder via SAF (`OpenDocumentTree`), or share securely via `FileProvider`.
+  - Results identify confirmed Android trash, Recovo backups of deleted originals, hidden trash markers, and `LOST.DIR` orphans; ordinary cache hits are not labeled as deleted. Android does not allow regular apps to scan freed raw storage sectors, so files already removed from trash or overwritten cannot be recovered by this app.
 - **Built-in Multi-Year Recovery Lab**
   - Seed real on-disk historical test artifacts spanning 2021–2026 (EXIF-dated photos, PDF `/CreationDate` documents, `LOST.DIR` extensionless orphans, embedded streams inside `.thumbdata4_cache.bin`, and 16-bit PCM WAV audio) to verify Deepest Scan immediately.
 
@@ -110,6 +111,7 @@ Each run attaches `Recovo-v<version>-release.apk` and `SHA256SUMS.txt` directly 
 ## Version History
 
 - **v1.3.0 (versionCode 4)** — Added **Deepest Scan (All-Time)** for multi-year deleted/orphaned file recovery (`LOST.DIR`, legacy WhatsApp/Telegram caches, depth-10 crawl), expanded binary registry to 20 signatures & 7-format 64 KB chunked carver, added EXIF/PDF/MP4 historical timestamp extraction, and added multi-year timeline filters & sort controls.
+- **v1.3.1 (versionCode 5)** — Added deleted/orphaned evidence labels and filtering, plus discovery of additional recycle-bin folders with clear Android raw-sector recovery limitations.
 - **v1.2.0 (versionCode 3)** — Added non-root Deep Cache & `.thumbnails` scanning (`MANAGE_EXTERNAL_STORAGE`), 64 KB chunked `.thumbdata` stream carver, preventative `FileObserver` Shadow Recycle Bin, and Android 11+ MediaStore Trash one-tap restoration.
 - **v1.1.0 (versionCode 2)** — Added GitHub Actions Release APK CI/CD workflow with automated signing, SHA-256 verification checksums, and pure deterministic forensic binary scanning.
 - **v1.0 (versionCode 1)** — Initial release of Recovo with Quick/Deep/Ultra Scan, sliding-window stream carving, Forensic Hex Inspector, and Offline Vault.

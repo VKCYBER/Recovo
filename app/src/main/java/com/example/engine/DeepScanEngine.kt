@@ -610,7 +610,10 @@ class DeepScanEngine(
             File(rootDir, "Android/media/com.whatsapp.w4b/WhatsApp Business/Media") to "WhatsApp Business Archive",
             File(rootDir, "Telegram") to "Telegram Archive",
             File(rootDir, ".Trash") to "Hidden Trash",
-            File(rootDir, ".RecycleBin") to "Hidden Recycle Bin"
+            File(rootDir, ".Trash-1000") to "Hidden Trash",
+            File(rootDir, ".RecycleBin") to "Hidden Recycle Bin",
+            File(rootDir, "\$RECYCLE.BIN") to "Windows Recycle Bin",
+            File(rootDir, "Recycler") to "Recycle Bin"
         )
 
         for ((dir, label) in priorityDirs) {

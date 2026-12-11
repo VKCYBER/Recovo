@@ -55,6 +55,7 @@ import com.example.R
 import com.example.data.local.IntegrityTier
 import com.example.data.local.MediaCategory
 import com.example.data.local.RecoveredFileEntity
+import com.example.data.local.recoveryEvidenceLabel
 import com.example.engine.AgeBucket
 import com.example.engine.ForensicMetadataExtractor
 import com.example.ui.theme.RecovoMonoSmall
@@ -266,6 +267,13 @@ fun RecoveredFileRowCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    file.recoveryEvidenceLabel()?.let { evidence ->
+                        StatusPill(
+                            text = evidence,
+                            textColor = ext.repairAmber,
+                            bgColor = ext.repairAmberContainer
+                        )
+                    }
                     StatusPill(
                         text = file.sourceApp.uppercase(),
                         textColor = ext.intactGreen,
@@ -406,6 +414,14 @@ fun RecoveredFileGridCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            file.recoveryEvidenceLabel()?.let { evidence ->
+                Spacer(modifier = Modifier.height(5.dp))
+                StatusPill(
+                    text = evidence,
+                    textColor = ext.repairAmber,
+                    bgColor = ext.repairAmberContainer
+                )
+            }
         }
     }
 }

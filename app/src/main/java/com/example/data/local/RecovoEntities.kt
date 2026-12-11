@@ -110,6 +110,34 @@ data class RecoveredFileEntity(
     val restoredAt: Long? = null
 )
 
+fun RecoveredFileEntity.recoveryEvidenceLabel(): String? {
+    val pathParts = originalPath
+        .replace('\\', '/')
+        .split('/')
+        .map { it.lowercase() }
+    val sourceName = originalPath.substringAfterLast('/').lowercase()
+
+    return when {
+        isSystemTrash -> "SYSTEM TRASH"
+        recoveryOrigin.startsWith("Shadow", ignoreCase = true) &&
+            recoveryOrigin.contains("deleted", ignoreCase = true) -> "DELETED BACKUP"
+        displayName.startsWith(".trashed-", ignoreCase = true) ||
+            sourceName.startsWith(".trashed-") -> "TRASH MARKER"
+        "lost.dir" in pathParts -> "ORPHANED"
+        pathParts.any {
+            it == ".trash" ||
+                it.startsWith(".trash-") ||
+                it == ".recyclebin" ||
+                it == "\$recycle.bin" ||
+                it == "recycler" ||
+                it == "recycle.bin"
+        } -> "TRASH FOLDER"
+        else -> null
+    }
+}
+
+fun RecoveredFileEntity.isDeletedOrOrphaned(): Boolean = recoveryEvidenceLabel() != null
+
 @Entity(tableName = "mounted_folders")
 data class MountedFolderEntity(
     @PrimaryKey val treeUri: String,

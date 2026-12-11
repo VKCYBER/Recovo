@@ -182,6 +182,27 @@ object StorageSourceScanner {
                 badge = "TRASH"
             ),
             SourceTemplate(
+                id = "hidden_trash_uid",
+                name = "Hidden .Trash-1000",
+                group = SourceGroup.ORPHAN_TRASH,
+                relPath = ".Trash-1000",
+                badge = "TRASH"
+            ),
+            SourceTemplate(
+                id = "windows_recycle_bin",
+                name = "Windows Recycle Bin",
+                group = SourceGroup.ORPHAN_TRASH,
+                relPath = "\$RECYCLE.BIN",
+                badge = "TRASH"
+            ),
+            SourceTemplate(
+                id = "recycler",
+                name = "Recycle Bin",
+                group = SourceGroup.ORPHAN_TRASH,
+                relPath = "Recycler",
+                badge = "TRASH"
+            ),
+            SourceTemplate(
                 id = "downloads_pool",
                 name = "Downloads & Browser Temps",
                 group = SourceGroup.ORPHAN_TRASH,

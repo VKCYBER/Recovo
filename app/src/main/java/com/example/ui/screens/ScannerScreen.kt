@@ -675,6 +675,11 @@ private fun NonRootEnginesCard(
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface
         )
+        Text(
+            text = "Finds Android System Trash, Recovo backups, hidden trash folders and accessible cache remnants. Android does not expose freed disk sectors to regular apps.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
 
         // Trick A: Broad Storage Access for .thumbnails & .thumbdata carving
         Row(

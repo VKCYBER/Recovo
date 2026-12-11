@@ -14,6 +14,7 @@ import com.example.data.local.RecovoSettings
 import com.example.data.local.RecoveredFileEntity
 import com.example.data.local.ScanMode
 import com.example.data.local.ScanSessionEntity
+import com.example.data.local.isDeletedOrOrphaned
 import com.example.data.repository.RecovoRepository
 import com.example.data.repository.StorageTelemetry
 import com.example.engine.AgeBucket
@@ -45,6 +46,7 @@ enum class RecovoTab(val route: String) {
 
 enum class IntegrityFilter(val label: String) {
     ALL("All"),
+    DELETED_OR_ORPHANED("Deleted / Orphaned"),
     SYSTEM_TRASH("System Trash"),
     SHADOW_BIN("Shadow Bin"),
     CARVED("Carved"),
@@ -195,6 +197,7 @@ class RecovoViewModel(application: Application) : AndroidViewModel(application) 
 
             val matchesIntegrity = when (filter.integrityFilter) {
                 IntegrityFilter.ALL -> true
+                IntegrityFilter.DELETED_OR_ORPHANED -> item.isDeletedOrOrphaned()
                 IntegrityFilter.SYSTEM_TRASH -> item.isSystemTrash
                 IntegrityFilter.SHADOW_BIN -> item.recoveryOrigin.startsWith("Shadow")
                 IntegrityFilter.INTACT -> item.integrityTier == IntegrityTier.INTACT.name
